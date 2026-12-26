@@ -1,0 +1,28 @@
+[hidden] {display:none!important}
+.markets {padding:20px}
+#item,.layout>* {min-width:0;overflow-wrap:anywhere}
+.filters,.numbers,.fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.filters {grid-template-columns:1fr}
+.tick {display:flex;align-items:center;gap:10px;min-height:42px;font-weight:450;cursor:pointer}
+.tick input {width:19px;height:19px;min-height:0;margin:0;accent-color:var(--teal);flex:none}
+#heading {margin:4px 0}
+.numbers {margin:12px 0}
+.numbers input {background:#f4f7f7;cursor:text;font-family:monospace}
+#verify {padding:8px 16px;background:var(--soft);border-radius:10px}
+#verify legend {float:left;width:100%;color:var(--teal)}
+#verify .tick {clear:both}
+#problem:not(:empty),#result,.actions {margin-top:14px}
+#timer {font-variant-numeric:tabular-nums;color:var(--teal)}
+#result {padding:16px;border:1px solid var(--line);border-radius:10px}
+#result p {white-space:pre-line;margin-top:6px}
+#queue {position:relative}
+#queue button {white-space:normal}
+@media(max-width:900px){
+.filters {grid-template-columns:repeat(2,minmax(0,1fr))}
+#queue {max-height:148px}
+}
+@media(max-width:540px){
+.fields {grid-template-columns:1fr}
+#verify {padding:8px 10px}
+.tick {padding:6px 0}
+}

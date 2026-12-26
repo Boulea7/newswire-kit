@@ -1,0 +1,13 @@
+{
+  "pair": "采样组",
+  "platform": "平台",
+  "channel": "渠道",
+  "region": "区域代码",
+  "item_id": "商品编号",
+  "sku_id": "SKU编号",
+  "selection": "已选规格",
+  "at": "采样时间",
+  "stock": "库存",
+  "top_yuan": "顶部总价（元）",
+  "button_fen": "按钮总价（分）"
+}

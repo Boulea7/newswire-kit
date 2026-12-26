@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<link rel="stylesheet" href="popup.css">
+<title>柜台 · 本地核价</title>
+<header><strong>柜台 <span>/ 本地核价</span></strong><small>仅本机</small></header>
+<nav><b>01 授权</b><b>02 准备</b><b>03 采集</b><b>04 复核</b></nav>
+<main>
+<section hidden id="grant">
+  <h1>核对一件商品</h1>
+  <p>请自行登录并打开允许辅助读取的商品详情，选好一个完整规格。不要在下单、支付或身份验证页使用。</p>
+  <p id="source"></p><label for="market">商品平台</label>
+  <select id="market">
+    <option value="">请选择</option><option value="jd">京东</option>
+    <option value="taobao">淘宝</option><option value="tmall">天猫</option>
+    <option value="pdd">拼多多</option><option value="douyin">抖音</option>
+  </select>
+  <label><input type="checkbox" id="permit">我有权在此商品页辅助读取，不含个人数据。</label>
+  <button id="next" disabled>检查准备事项</button>
+</section>
+<section hidden id="prepare">
+  <h1>让四处文字同时可见</h1>
+  <ol><li>带「已选」的完整规格，不能用标题</li><li>商品上方价，含人民币单位</li><li>提交前总价，含人民币单位</li><li>库存状态，明确显示有货</li></ol>
+  <p class="warn">缺少任一项就停止。只在看到绿色提示卡时定位。请勿进入结算或操作商品按钮。</p>
+  <p>开启后按提示点击隔离层，保持不动约 1 秒。完成后重新打开扩展复核。</p>
+  <label><input type="checkbox" id="allow">本页明确允许本工具辅助读取，两处价格均为人民币。</label><button id="begin" disabled>开启定位</button>
+</section>
+<section hidden id="collect">
+  <h1>定位进行中</h1>
+  <p>关闭弹窗后按页面提示操作。如需重新开始，请先取消本次定位。</p>
+  <button id="stop">取消定位</button>
+</section>
+<section hidden id="review">
+  <h1>逐项对照两次读数</h1>
+  <p id="identity"></p>
+  <div id="samples"></div>
+  <p class="warn">若规格不全、币种不明、非单件含运费总额或混入个人信息，请丢弃。</p>
+  <label><input type="checkbox" id="confirm">我已核对两次原文与金额，确认导出此候选。</label>
+  <a id="save" aria-disabled="true">下载一条 NDJSON</a>
+  <button class="plain" id="discard">丢弃本次读数</button>
+</section>
+<p id="notice" role="status">正在检查本页是否有待复核读数…</p>
+</main>
+<script src="approved.js"></script><script src="popup.js"></script>
+</html>

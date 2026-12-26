@@ -1,0 +1,11 @@
+{"id":"amd-ir","desk":"hardware","topic":"cpu","origin":"primary","family":"amd","kind":"rss","url":"https://ir.amd.com/news-events/press-releases/rss"}
+{"id":"intel-ir","desk":"hardware","topic":"cpu","origin":"primary","family":"intel","kind":"rss","url":"https://www.intc.com/news-events/press-releases/rss"}
+{"id":"sk-hynix","desk":"hardware","topic":"memory","origin":"primary","family":"skhynix","kind":"rss","url":"https://news.skhynix.com/en/feed"}
+{"id":"samsung-news","desk":"hardware","topic":"memory","origin":"primary","family":"samsung","kind":"manual","url":"https://news.samsung.com/global/category/press-resources/press-release","note":"当地订阅返回拒绝，按栏目人工检查发布和交付用词。"}
+{"id":"cfd-japan","desk":"hardware","topic":"supply","origin":"primary","family":"cfd","kind":"rss","url":"https://prtimes.jp/companyrdf.php?company_id=32645"}
+{"id":"hardware-4gamer","desk":"hardware","topic":"gpu","origin":"report","family":"four-gamer","kind":"rss","url":"https://www.4gamer.net/rss/hardware/hw_news.xml"}
+{"id":"frame-gen","desk":"hardware","topic":"drivers","origin":"primary","family":"dlss-nr","kind":"github","url":"https://api.github.com/repos/danielblnc/DLSS-NR-on-AMD/releases?per_page=10","note":"功能以版本说明和复测为准，生成倍数不能当作实测帧速提升。"}
+{"id":"dxvk","desk":"hardware","topic":"drivers","origin":"primary","family":"dxvk","kind":"github","url":"https://api.github.com/repos/doitsujin/dxvk/releases?per_page=8","note":"兼容层的更新仅在明确受影响的游戏和平台上成立。"}
+{"id":"vkd3d","desk":"hardware","topic":"drivers","origin":"primary","family":"vkd3d","kind":"github","url":"https://api.github.com/repos/HansKristian-Work/vkd3d-proton/releases?per_page=8"}
+{"id":"intel-compute","desk":"hardware","topic":"drivers","origin":"primary","family":"intel","kind":"github","url":"https://api.github.com/repos/intel/compute-runtime/releases?per_page=8"}
+{"id":"display-tools","desk":"hardware","topic":"gpu","origin":"primary","family":"gpuopen","kind":"github","url":"https://api.github.com/repos/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases?per_page=8"}

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<title>柜台 · 离线核价</title>
+<link rel="stylesheet" href="review.css">
+<script defer src="core.js"></script>
+<script defer src="review.js"></script>
+</head>
+<body>
+<header><div class="bar"><strong><span class="mark" aria-hidden="true">≋</span> 柜台 <span class="quiet">/　离线核价</span></strong>
+<span id="mode">仅在本机处理</span></div></header>
+<main>
+<section id="start">
+<p class="eyebrow">商品复核　/　人民币</p>
+<h1>核对一批报价</h1>
+<p>对照两次读数，逐条确认店铺、规格和含运费总额。只选择你有权使用的本地文件。</p>
+<form id="import" autocomplete="off">
+<div class="files">
+<label>商品清单 <small>watchlist.ndjson</small><input type="file" id="catalog" required></label>
+<label>候选证据 <small>witnesses.ndjson</small><input type="file" id="batch" required></label>
+<label>续审记录（选填） <small>reviews.ndjson</small><input type="file" id="prior"></label>
+</div>
+<label class="check" id="trustLabel" hidden><input type="checkbox" id="trust">我确认旧审批经过人工核对并获授权，且沿用同一批原始清单和证据。</label>
+<p role="alert" id="loadError"></p>
+<div class="actions"><button class="primary" id="begin">开始核对</button>
+<button type="button" id="demo">用虚构样本练习</button></div>
+</form>
+<p class="muted">文件为 UTF-8，每行一个 JSON 对象。不上传，不自动保存。请勿导入账号、链接、订单、凭据或联系信息。</p>
+</section>
+
+<section id="work" hidden>
+<div class="bar"><h1>逐条核价</h1><div class="actions">
+<button id="restart">换一批</button><button class="primary" id="download">导出 reviews.ndjson</button></div></div>
+<div id="practice" hidden>
+<p>虚构练习 · 首条凭据为京东云杉样例店，SKU S0，含运费总额 1499.90 元，免运费，直接进入详情，无会员、补贴、券或活动期。其余两条应标为未通过。</p>
+<div class="actions"><button id="saveWatch">下载练习清单</button><button id="saveBatch">下载练习证据</button></div>
+</div>
+<div class="bar"><p id="progress" role="status"></p><span class="muted">只导出已保存记录，关闭前请下载</span></div>
+<div class="layout">
+<aside>
+<label>核对队列<select id="jump"></select></label>
+<div id="queue" aria-label="核对队列"></div>
+</aside>
+<article>
+<div class="bar"><h2 tabindex="-1" id="heading"></h2><div class="actions">
+<button id="prev">上一条</button><button id="next">下一条</button></div></div>
+<p id="ref" class="muted"></p>
+<p id="old" class="notice" hidden></p>
+<div id="samples"></div>
+<form id="decision" autocomplete="off" spellcheck="false">
+<label>关联商品 · 请核实原始凭据中的店铺与 SKU<select id="watch" name="watch"></select></label>
+<p id="item"></p>
+<p id="problem" role="status"></p>
+<p id="saved" hidden></p>
+<fieldset id="terms">
+<legend>独立复核 <small>金额单位为元</small></legend>
+<div class="grid">
+<label>总额（已含运费）<input name="total" inputmode="decimal" placeholder="按原始凭据录入"></label>
+<label>其中运费<input name="shipping" inputmode="decimal" placeholder="免运费填 0"></label>
+<label>列表价来源<select name="listing"><option value="">请选择</option><option value="listed">可见列表价</option><option value="detail">直接进入详情</option></select></label>
+<label>列表价<input name="list" inputmode="decimal" disabled></label>
+</div>
+<p class="muted">按凭据填写具体条件，无要求填 none。未知、个人专享或存在疑问请标为未通过。</p>
+<div class="grid">
+<label>会员<input name="member" maxlength="80" placeholder="档位或 none"></label>
+<label>补贴<input name="subsidy" maxlength="80" placeholder="规则或 none"></label>
+<label>优惠券<input name="coupon" maxlength="80" placeholder="规则或 none"></label>
+<label>条件依据<select name="source"><option value="">请选择</option><option value="detail">商品详情</option><option value="checkout">提交前页面</option><option value="terms">活动规则</option></select></label>
+<label>活动期<select name="campaign"><option value="">请选择</option><option value="no">无限时活动、券或补贴</option><option value="yes">有活动、券或补贴</option></select></label>
+<label>记录类型<select name="origin"><option value="">请选择</option><option value="captured">现场记录 · 24 小时内</option><option value="backfill">历史补录 · 仅供回放</option></select></label>
+</div>
+<div id="times" class="grid" hidden>
+<label>开始（含）<input name="start" placeholder="2026-01-01T00:00:00+08:00"></label>
+<label>结束（不含）<input name="end" placeholder="2026-01-02T00:00:00+08:00"></label>
+</div>
+<label class="check"><input type="checkbox" name="permission"><span id="permission"></span></label>
+<label class="check"><input type="checkbox" name="verified">我已独立核实店铺、地区、商品、完整 SKU、两次读数及有货状态。</label>
+<label class="check"><input type="checkbox" name="publicOffer">已核实为非个人专享的单件人民币总额，包含运费，条件完整。</label>
+</fieldset>
+<p id="error" role="alert"></p>
+<div class="actions">
+<button type="button" id="approve" class="primary">确认通过并保存</button>
+<button type="button" id="reject">保存为未通过</button>
+<button type="button" id="cancel">放弃修改</button>
+</div>
+</form>
+<p class="muted">保存仅更新内存。键盘可用 Tab 移动，空格勾选，Enter 操作聚焦的按钮。</p>
+</article>
+</div>
+</section>
+</main>
+</body>
+</html>

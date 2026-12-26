@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'">
+  <title>区域标定 · Counter</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="core.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <span class="brand">COUNTER <i>/</i> 离线工具</span>
+    <span class="badge" id="mode">仅本机处理</span>
+  </header>
+  <h1>区域标定</h1>
+  <p>仅使用已授权、已脱敏的本地素材。请事先裁去无关画面，保留同一布局的两次可见读数。</p>
+  <div class="toolbar">
+    <button id="pick" class="primary">选择本地素材</button>
+    <input id="files" type="file" multiple accept=".png,.jpg,.jpeg,.mp4,.mov" hidden>
+    <button id="demo">虚构示范</button>
+    <button id="clear" disabled>清空素材</button>
+  </div>
+  <p class="fine">一次选择两张 PNG / JPEG 或一个 MP4 / MOV。加载新素材将清空当前标定。页面不联网，关闭即丢弃未下载的内容。</p>
+  <div id="notice" role="status" aria-live="polite"></div>
+  <div class="layout">
+    <section class="panel">
+      <div class="toolbar">
+        <h2>取景</h2>
+        <span id="size" class="fine"></span>
+        <div class="spacer"></div>
+        <button id="first" aria-pressed="true" disabled>第一次</button>
+        <button id="second" aria-pressed="false" disabled>第二次</button>
+      </div>
+      <div id="order" class="toolbar" hidden>
+        <button id="swap">交换图片</button>
+        <span class="fine">按预览确认先后顺序。交换后需重新填时间。</span>
+      </div>
+      <div id="timeline" hidden>
+        <label>定位至 <input id="ms" type="number" autocomplete="off" min="0" step="1" value="0"> 毫秒</label>
+        <input id="seek" type="range" min="0" step="1" value="0" aria-label="视频时间轴">
+        <div class="toolbar">
+          <button id="mark1">记为第一次</button>
+          <button id="mark2">记为第二次</button>
+          <span id="marks" class="fine"></span>
+        </div>
+      </div>
+      <div class="stage">
+        <div id="empty">
+          <div class="symbol" aria-hidden="true"></div>
+          <strong>等待本地画面</strong>
+          <p>也可以用虚构示范练习框选与导出</p>
+        </div>
+        <canvas id="frame" hidden aria-label="素材框选区，可改用像素输入标定"></canvas>
+      </div>
+      <div class="toolbar">
+        <strong id="active">01 · 所选规格</strong>
+        <div class="spacer"></div>
+        <button id="undo" disabled>撤销</button>
+        <button id="reset" disabled>重置四框</button>
+      </div>
+      <p class="fine">拖动框选单行内容，重画可替换当前框。也可按原图像素输入，左上角为原点。四框互不重叠。</p>
+      <fieldset id="coords" disabled>
+        <legend>精确调整</legend>
+        <label>X<input id="x" type="number" min="0"></label>
+        <label>Y<input id="y" type="number" min="0"></label>
+        <label>宽<input id="w" type="number" min="12"></label>
+        <label>高<input id="h" type="number" min="12"></label>
+        <button id="apply">应用</button>
+      </fieldset>
+      <div id="feedback" role="status" aria-live="polite"></div>
+    </section>
+    <aside>
+      <section class="panel">
+        <div class="toolbar"><h2>分区预览</h2><span class="spacer"></span><strong id="count">0 / 4</strong></div>
+        <div id="list"></div>
+        <p class="fine">点击分区切换选框。核对两次预览，规格须完整，金额须带币种。遇到验证、售罄、动画或读数冲突请停止。</p>
+      </section>
+      <section class="panel">
+        <h2>读数记录</h2>
+        <fieldset id="details" disabled>
+          <label>平台<select id="platform"><option value="">请选择</option></select></label>
+          <label><span id="timeLabel">第一次时间</span><input id="time1" placeholder="2026-12-01T10:00:00+08:00" autocomplete="off" spellcheck="false"></label>
+          <label id="time2row">第二次时间<input id="time2" placeholder="2026-12-01T10:00:01+08:00" autocomplete="off" spellcheck="false"></label>
+        </fieldset>
+        <p class="fine">含时区的真实时间，两次相隔 0.8 至 30 秒。视频起点对应时间戳零点。</p>
+        <p id="names"></p>
+        <div class="toolbar" id="samples" hidden>
+          <button id="png1">下载示范 a.png</button><button id="png2">下载示范 b.png</button>
+        </div>
+        <p id="validation" aria-live="polite"></p>
+        <div class="toolbar">
+          <button id="saveRegions" disabled>下载 regions.json</button>
+          <button id="saveJob" class="primary" disabled>下载 jobs.ndjson</button>
+        </div>
+      </section>
+    </aside>
+  </div>
+</main>
+</body>
+</html>

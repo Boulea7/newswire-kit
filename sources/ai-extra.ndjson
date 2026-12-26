@@ -1,0 +1,15 @@
+{"id":"trae-forum","desk":"ai","topic":"community","origin":"community","family":"trae","kind":"rss","url":"https://forum.trae.cn/latest.rss"}
+{"id":"cursor-forum","desk":"ai","topic":"community","origin":"community","family":"cursor","kind":"rss","url":"https://forum.cursor.com/latest.rss"}
+{"id":"hf-forum","desk":"ai","topic":"community","origin":"community","family":"huggingface","kind":"rss","url":"https://discuss.huggingface.co/latest.rss"}
+{"id":"venturebeat","desk":"ai","topic":"product","origin":"report","family":"venturebeat","kind":"rss","url":"https://venturebeat.com/category/ai/feed/"}
+{"id":"register-ai","desk":"ai","topic":"infrastructure","origin":"report","family":"register","kind":"manual","url":"https://www.theregister.com/software/ai_ml/","note":"订阅链接在核验时返回验证页，人工查阅公开报道。"}
+{"id":"nvidia-dev","desk":"ai","topic":"dev","origin":"primary","family":"nvidia","kind":"atom","url":"https://developer.nvidia.com/blog/feed/"}
+{"id":"openrouter","desk":"ai","topic":"dev","origin":"primary","family":"openrouter","kind":"rss","url":"https://openrouter.ai/announcements/rss.xml"}
+{"id":"ifanr","desk":"ai","topic":"product","origin":"report","family":"ifanr","kind":"rss","url":"https://www.ifanr.com/feed"}
+{"id":"qbitai","desk":"ai","topic":"model","origin":"report","family":"qbitai","kind":"rss","url":"https://www.qbitai.com/feed"}
+{"id":"ithome","desk":"ai","topic":"product","origin":"report","family":"ithome","kind":"rss","url":"https://www.ithome.com/rss/"}
+{"id":"jiqizhixin","desk":"ai","topic":"research","origin":"report","family":"jiqizhixin","kind":"rss","url":"https://www.jiqizhixin.com/rss"}
+{"id":"sspai","desk":"ai","topic":"product","origin":"community","family":"sspai","kind":"rss","url":"https://sspai.com/feed"}
+{"id":"leiphone","desk":"ai","topic":"business","origin":"report","family":"leiphone","kind":"rss","url":"https://www.leiphone.com/feed"}
+{"id":"synced","desk":"ai","topic":"research","origin":"report","family":"synced","kind":"rss","url":"https://syncedreview.com/feed/"}
+{"id":"spectrum","desk":"ai","topic":"policy","origin":"report","family":"ieee","kind":"rss","url":"https://spectrum.ieee.org/feeds/topic/artificial-intelligence.rss"}

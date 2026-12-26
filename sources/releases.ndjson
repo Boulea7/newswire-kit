@@ -1,0 +1,12 @@
+{"id":"codex","desk":"ai","topic":"dev","origin":"primary","family":"openai","kind":"github","url":"https://api.github.com/repos/openai/codex/releases?per_page=10"}
+{"id":"claude-code","desk":"ai","topic":"dev","origin":"primary","family":"anthropic","kind":"github","url":"https://api.github.com/repos/anthropics/claude-code/releases?per_page=10"}
+{"id":"qwen-code","desk":"ai","topic":"dev","origin":"primary","family":"alibaba","kind":"github","url":"https://api.github.com/repos/QwenLM/qwen-code/releases?per_page=10"}
+{"id":"kimi-cli","desk":"ai","topic":"dev","origin":"primary","family":"moonshot","kind":"github","url":"https://api.github.com/repos/MoonshotAI/kimi-cli/releases?per_page=10"}
+{"id":"llama-cpp","desk":"ai","topic":"infrastructure","origin":"primary","family":"ggml","kind":"github","url":"https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10"}
+{"id":"vllm","desk":"ai","topic":"infrastructure","origin":"primary","family":"vllm","kind":"github","url":"https://api.github.com/repos/vllm-project/vllm/releases?per_page=10"}
+{"id":"ollama","desk":"ai","topic":"product","origin":"primary","family":"ollama","kind":"github","url":"https://api.github.com/repos/ollama/ollama/releases?per_page=10"}
+{"id":"mlx-lm","desk":"ai","topic":"infrastructure","origin":"primary","family":"mlx","kind":"github","url":"https://api.github.com/repos/ml-explore/mlx-lm/releases?per_page=10"}
+{"id":"hf-transformers","desk":"ai","topic":"dev","origin":"primary","family":"huggingface","kind":"github","url":"https://api.github.com/repos/huggingface/transformers/releases?per_page=10"}
+{"id":"sglang","desk":"ai","topic":"infrastructure","origin":"primary","family":"sgl","kind":"github","url":"https://api.github.com/repos/sgl-project/sglang/releases?per_page=10"}
+{"id":"openai-sdk","desk":"ai","topic":"dev","origin":"primary","family":"openai","kind":"github","url":"https://api.github.com/repos/openai/openai-python/releases?per_page=10"}
+{"id":"anthropic-sdk","desk":"ai","topic":"dev","origin":"primary","family":"anthropic","kind":"github","url":"https://api.github.com/repos/anthropics/anthropic-sdk-python/releases?per_page=10"}

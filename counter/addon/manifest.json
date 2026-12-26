@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "柜台 · 本地核价",
+  "version": "1.0.0",
+  "description": "在允许读取的商品详情页手选可见文字，两次复读后在本地审阅、导出。",
+  "permissions": ["activeTab", "scripting"],
+  "action": {
+    "default_title": "柜台 · 本地核价",
+    "default_popup": "popup.html"
+  }
+}

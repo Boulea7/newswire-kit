@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="x-dns-prefetch-control" content="off">
+<title>柜台 · 观察清单</title>
+<link rel="stylesheet" href="catalog.css">
+<script defer src="catalog.js"></script>
+</head>
+<body>
+<header><div class="bar">
+<strong><span class="mark" aria-hidden="true">≋</span> 柜台 <span class="quiet">/　观察清单</span></strong>
+<nav aria-label="本地工具">
+<a href="regions/index.html" target="_blank" rel="noopener">区域标定</a>
+<a href="review/index.html" target="_blank" rel="noopener">离线核价</a>
+<a href="#guide">使用说明</a>
+</nav>
+</div></header>
+<main>
+<noscript>请启用本地 JavaScript 后重新打开此页。</noscript>
+<section class="bar intro">
+<div>
+<p class="eyebrow">本机编辑　/　仅存于内存</p>
+<h1>商品观察清单</h1>
+<p>每个地区、渠道和 SKU 单独一条。关闭前请导出。</p>
+</div>
+<div class="actions">
+<button id="demo">试用虚构样本</button>
+<button id="import">导入清单</button>
+<input hidden type="file" id="file" accept=".ndjson,.jsonl,.txt" aria-label="选择本地清单">
+<button id="download" class="primary">导出 watchlist.ndjson</button>
+</div>
+</section>
+<section class="markets" aria-label="人工核对入口">
+<div class="bar">
+<strong>平台首页 <small>新窗口打开 ↗</small></strong>
+<nav aria-label="平台首页">
+<a href="https://www.jd.com/" target="_blank" rel="noopener noreferrer">京东</a>
+<a href="https://www.taobao.com/" target="_blank" rel="noopener noreferrer">淘宝</a>
+<a href="https://www.tmall.com/" target="_blank" rel="noopener noreferrer">天猫</a>
+<a href="https://www.pinduoduo.com/" target="_blank" rel="noopener noreferrer">拼多多</a>
+<a href="https://www.douyin.com/mall" target="_blank" rel="noopener noreferrer">抖音商城</a>
+</nav>
+</div>
+<p>用普通浏览器或手机 App 手动登录自己的账号，选定地区和规格，核对店铺与编号。登录不代表获准采集。</p>
+<p>未获采集授权时，仅在允许范围内手记必要的商品字段。请勿录入账号、地址、个人券、凭据或链接。</p>
+</section>
+<div class="bar status">
+<strong id="count"></strong>
+<span id="status" role="status"></span>
+</div>
+<p id="error" role="alert"></p>
+<div class="layout">
+<aside>
+<button id="add">＋ 新增 SKU</button>
+<div id="queue" role="group" aria-label="选择清单条目"></div>
+</aside>
+<section aria-labelledby="heading">
+<div class="bar">
+<h2 id="heading" tabindex="-1">商品资料</h2>
+<div class="actions">
+<button id="copy">复制为新 SKU</button>
+<button class="danger" id="remove">删除本条</button>
+</div>
+</div>
+<span id="fieldError" role="alert"></span>
+<form autocomplete="off" spellcheck="false" id="editor">
+<fieldset>
+<legend>来源与编号</legend>
+<p id="rule">编号、渠道和地区用 1–80 位英文字母、数字、下划线或连字符，以字母或数字开头。保留前导零。</p>
+<div class="grid">
+<label>清单编号<input name="watch" required placeholder="自定唯一编号" aria-describedby="rule"></label>
+<label>平台<select name="platform" required>
+<option value="">请选择</option><option value="jd">京东</option><option value="taobao">淘宝</option>
+<option value="tmall">天猫</option><option value="pdd">拼多多</option><option value="douyin">抖音商城</option>
+</select></label>
+<label>店铺<input name="shop" required placeholder="店铺全名"></label>
+<label>渠道<input name="channel" required list="channels" placeholder="web 或 app"></label>
+<datalist id="channels"><option value="web"></option><option value="app"></option></datalist>
+<label>地区代码<input name="region" required placeholder="如 CN-31"></label>
+<label>商品编号<input name="item_id" required placeholder="商品 ID"></label>
+</div>
+</fieldset>
+<fieldset>
+<legend>商品与规格</legend>
+<p>文字字段限 1–80 个可打印字符。全部必填，只有单件商品参与比价。</p>
+<div class="grid">
+<label>品牌<input name="brand" required></label>
+<label>型号<input name="model" required></label>
+<label>版本<select name="edition" required>
+<option value="unsure">待确认</option><option value="domestic">国内版</option><option value="overseas">海外版</option>
+</select></label>
+<label>SKU 编号<input name="sku_id" required></label>
+<label>完整选项<input name="variant" required placeholder="如 黑色 标准装"></label>
+<label>单件容量<input name="capacity" required placeholder="如 16GB"></label>
+<label>包装件数<input name="pack" required inputmode="numeric" placeholder="1–999"></label>
+<label class="wide">已选规格原文<input name="selection" required placeholder="照录完整一行，保留标点与空格"></label>
+</div>
+</fieldset>
+</form>
+</section>
+</div>
+<section id="guide">
+<h2>使用说明</h2>
+<p>清单只记录商品信息。编辑时可随时切换条目，复制后重新核对 SKU 和规格。导入会追加整批记录，格式为 UTF-8，每行一个 JSON 对象，最多 8 MiB。导出后请确认文件已下载。</p>
+<p>已获相应授权时，可使用脱敏的本地素材做<a href="regions/index.html" target="_blank" rel="noopener">区域标定</a>，或按许可使用导出数据、页面辅助读取。备好清单和候选证据，再到<a href="review/index.html" target="_blank" rel="noopener">离线核价</a>逐条确认。</p>
+<nav aria-label="本地文档">
+<a href="../docs/retail.md" target="_blank" rel="noopener">报价字段</a>
+<a href="../docs/exchange.md" target="_blank" rel="noopener">授权文件</a>
+<a href="../docs/extension.md" target="_blank" rel="noopener">页面扩展</a>
+<a href="../docs/vision.md" target="_blank" rel="noopener">画面识别</a>
+<a href="../docs/review.md" target="_blank" rel="noopener">核价说明</a>
+</nav>
+</section>
+</main>
+</body>
+</html>

@@ -1,0 +1,2 @@
+{"id":"demo-ai-001","title":"演示快讯 · AI 栏目","summary":"这是虚构的订阅示例，用于检查中文标题和摘要的显示。链接指向项目仓库。","url":"https://github.com/Boulea7/newswire-kit","published":"2026-01-01T09:00:00+08:00","desk":"ai","approved":true}
+{"id":"demo-hardware-001","title":"演示快讯 · 硬件栏目","summary":"这条样例用于测试断线续传，不代表实际硬件发布。链接指向配套项目。","url":"https://github.com/Boulea7/briefcast-kit","published":"2026-01-01T09:05:00+08:00","desk":"hardware","approved":true}
