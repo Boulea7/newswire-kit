@@ -1,0 +1,10 @@
+[hidden] { display:none !important }
+main { padding-bottom:30px }
+.tick { display:flex;align-items:center;gap:10px;font-weight:450;margin:10px 0 }
+.tick input { width:20px;height:20px;min-height:0;margin:0;flex:none;accent-color:var(--teal) }
+.grid,#summary,aside h2,[role=alert] { margin-top:16px }
+aside h2,aside p { overflow-wrap:anywhere }
+aside h2,#summary { color:var(--teal) }
+#choice { padding-top:8px }
+#failure { border-top:1px solid var(--line);padding-top:14px }
+#reason { width:auto;margin:0 }

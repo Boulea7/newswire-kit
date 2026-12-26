@@ -11,7 +11,8 @@ python -m unittest discover -s tests
 python -m newswire --help
 python -m newswire alerts examples/alerts.ndjson --watchlist examples/watchlist.ndjson --cutoff 2026-01-02T00:00:00+08:00 --out run/alerts
 python -m newswire panel examples/alerts.ndjson --watchlist examples/watchlist.ndjson --cutoff 2026-01-02T00:00:00+08:00 --reserve 4 --limit 6 --out run/panel
-# 可选的本机 RSS / JSON Feed / SSE
+# 可选的本机 RSS / JSON Feed / SSE，使用合成样本
+python -m newswire publish examples/public.ndjson --out run/public
 python -m newswire serve run/public --port 8876
 ```
 
@@ -26,3 +27,11 @@ The repository contains no accounts, cookies, tokens, private pages, or real ord
 The loopback feed server is documented in [`docs/serve.md`](docs/serve.md). It is intentionally not a public relay.
 
 - 每日来源时钟与失败回执：[docs/source-manifest.md](docs/source-manifest.md)
+
+
+## 给新开的 Codex 或 Claude Code
+
+1. 跑[离线回放](docs/first-run.md)，验证四个时间视图。历史补录单列，现场选题只取实际落库的窗口版本。
+2. 核对[来源时钟](docs/source-manifest.md)。只投递[小模型批次](docs/workers.md)给提炼者，编辑再按证据 ID 回到原文，核对首发、条件与独立性。
+3. 硬件用[公开渠道报价](docs/wholesale.md)比较同一单品的两个完整报价日。店铺的展示价单列。机主可以在自己的设备上登录，按[确认页核价说明](docs/retail-checkout.md)分两次记录一笔应付金额，不提交订单。
+4. 只把审核通过的公开稿件交给 [briefcast-kit](https://github.com/Boulea7/briefcast-kit)。本机清单、原始页面和收据留在本机。

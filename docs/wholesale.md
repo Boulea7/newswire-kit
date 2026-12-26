@@ -1,0 +1,50 @@
+# 核对显卡、CPU、内存和固态的渠道价
+
+[电脑报价网接口说明](https://diannaobaojia.com/llms.txt)将报价定义为人民币未税渠道参考价。该站通常在北京时间 11 点左右换批。引用需带报价日期、来源和税费口径。渠道观察无法证明零售库存、含税发票、运费、券后实付或成交。
+
+## 首次运行
+
+在项目根目录用 Python 3.11+，只需标准库。先离线检查，合成测试覆盖 201 行分页、停采、回放、当天修订和跨日比较。
+
+```sh
+python3 -B -m unittest discover -s tests -p test_wholesale.py -v
+python3 -B -m newswire.wholesale capture --help
+python3 -B -m newswire.wholesale replay --help
+```
+
+首次联网前核实本机按[网络约定](network.md)允许匿名访问 `diannaobaojia.com`。如果使用本地代理，需信任该代理及其 DNS 策略。本模块只对固定域的 robots、概况、四个品类的列表和指定产品详情发匿名 GET，拒绝跳转和登录。不要添加账号信息。建议在换批后按需运行一次，跨天后再运行下一次。每个目录只写一次。
+
+```sh
+python3 -B -m newswire.wholesale capture run/channel-a
+```
+
+若 `summary.json` 显示 `stale_source_date`，源站还在报旧价。只保留元数据，等换批后另用新目录。成功后可从本次快照筛选想跟踪的 ID。示例取符合初筛的前五块固态。
+
+```sh
+python3 - <<'PY'
+import json
+rows = json.load(open("run/channel-a/snapshot.json", encoding="utf-8"))["items"].values()
+print([(r["id"], r["name"]) for r in rows if r["cat"] == "ssd" and not r["exclude"]][:5])
+PY
+```
+
+下一个报价日带上前一次成功目录。可选参数 `--watch` 每次跟一个上面查到的产品 ID，最多 12 个，如 `--watch ssd-0123456789`，示例 ID 为虚构。只为当批仍可用的条目取近 30 个历史报价点。若传入同一报价日的目录，会在概况处停下并返回 `already_observed_date`。
+
+```sh
+python3 -B -m newswire.wholesale capture run/channel-b --previous run/channel-a
+python3 -B -m newswire.wholesale replay run/channel-b --previous run/channel-a
+python3 -B -m newswire.wholesale replay run/channel-b --previous run/channel-a --full > run/channel-review.json
+```
+
+历史回测追加 `--until 2026-01-03T22:00:00+08:00`，换成实际截稿时刻。两份收据的 `available_at` 都须严格早于它。今天读到的历史序列只能作为追踪材料，不能倒填过去已经掌握的信息。
+
+## 交给 Codex 或 Claude Code
+
+> 先看 replay 打印的小摘要。按品类读 coverage 和 comparison，给出可比数、并集数、涨跌持平各多少、缺样和待核有多少。只开最值得核的几条 ID。逐条核对两天的型号、规格、价差、间隔和来源页。把以下句式补完整，证据不足就留空。
+> 「电脑报价网在 ＿＿ 至 ＿＿ 的未税渠道参考价中，＿＿ 个可比条目有 ＿＿ 个下调。＿＿ 从 ＿＿ 元到 ＿＿ 元。零售实付待核。」
+
+- `coverage.total` 是原始 ID 数，`priced` 是有数额的 ID 数，`eligible` 是本期初筛通过数。二手冲新、工包、拆、规格缺失、质保多价和疑似同名型号会暂缓。下架、缺货和电询不计作零元。分类依赖源站文字，未标记成色也不能称为全新。
+- `comparison.categories` 的 `union` 按两日 ID 并集计，`comparable` 只数两日都通过且 ID、分类、品牌、名称、规格和备注相符的条目。涨、跌、平三项合计等于该分母。同日复读或修订不计涨跌。跨多个自然日只报区间变化。金额变化榜按绝对值排，最多六条，不能代表行业均价。
+- `source_history` 是源站单品历史的末两点，`comparison` 才使用两次独立留存。两者分开看。`delta_1d` 仅相邻自然日有值。图表按真实日期绘制，断日不插值。跨日两份来源均来自同一站点，不能当作两个独立信源。
+- `receipt.json` 记录 URL、请求时间、观察时间及响应 SHA-256。原始响应从 `00.raw` 按顺序对应。每次 replay 均核验 `receipt.sha256` 和全部响应，再重算结果。摘要和快照可供查阅，不参与回放。哈希仅防误改，不提供第三方授时或来源认证。
+- 401、403、429、robots 限制、混批、重复页、时间错误等会停止采集，见 `failure.json`。请勿绕过限制或频繁重试。官方接口不可用时，可对之前留存的[显卡分类 HTML](quotes.md)单独做离线核对。
