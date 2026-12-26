@@ -24,3 +24,5 @@ Wholesale pages carry separate basis, currency, tax, stock, date, and duplicate-
 The repository contains no accounts, cookies, tokens, private pages, or real orders.
 
 The loopback feed server is documented in [`docs/serve.md`](docs/serve.md). It is intentionally not a public relay.
+
+- 每日来源时钟与失败回执：[docs/source-manifest.md](docs/source-manifest.md)

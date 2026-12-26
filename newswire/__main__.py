@@ -6,7 +6,7 @@ from pathlib import Path
 import sqlite3
 import sys
 
-from . import collect, ledger, model, publish, retail, select, witness, worker
+from . import collect, ledger, model, publish, retail, select, source_manifest, witness, worker
 from .files import lines, read, save, save_lines
 
 
@@ -28,6 +28,7 @@ def parser():
 
     for cmd, help_text in [
         ("sources", "validate and count supplied registries offline"),
+        ("manifest", "build a source clock and collection receipt manifest"),
         ("collect", "fetch from these approved public registries"),
         ("health", "summarize latest local receipts"),
     ]:
@@ -36,6 +37,10 @@ def parser():
         p.add_argument("--desk", choices=model.DESKS)
         p.add_argument("--source", action="append", help="restrict to an ID, repeat for more")
         p.add_argument("--out", type=Path)
+        if cmd == "manifest":
+            p.add_argument("--cutoff", required=True)
+            p.add_argument("--observed-at", required=True)
+            p.add_argument("--receipts", type=Path)
         if cmd == "collect":
             p.add_argument("--interval", type=float, default=3)
             p.add_argument("--timeout", type=float, default=14)
@@ -148,6 +153,14 @@ def write_packet(pool,selected,*,desk,cutoff,hours,view,byte_budget,out,profile,
 
 
 def run(a):
+    if a.cmd == "manifest":
+        sources = collect.registry(a.registries)
+        receipts = source_manifest.load_receipts(a.receipts) if a.receipts else []
+        result = source_manifest.build(sources, cutoff=a.cutoff, observed_at=a.observed_at, receipts=receipts)
+        if a.out:
+            save(a.out, result)
+            return {"out": str(a.out), "sources": len(result["sources"]), "failures": len(result["failures"])}
+        return result
     if a.cmd in ("collect", "sources", "health"):
         result = _sources(a)
     elif a.cmd == "import":
