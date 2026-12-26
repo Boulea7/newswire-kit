@@ -11,6 +11,8 @@ python -m unittest discover -s tests
 python -m newswire --help
 python -m newswire alerts examples/alerts.ndjson --watchlist examples/watchlist.ndjson --cutoff 2026-01-02T00:00:00+08:00 --out run/alerts
 python -m newswire panel examples/alerts.ndjson --watchlist examples/watchlist.ndjson --cutoff 2026-01-02T00:00:00+08:00 --reserve 4 --limit 6 --out run/panel
+# 可选的本机 RSS / JSON Feed / SSE
+python -m newswire serve run/public --port 8876
 ```
 
 `collect` only uses approved public registries. HTTP 401, 403, and 429 pause a host and leave a receipt. `work` is offline by default.
@@ -20,3 +22,5 @@ The local counter supports a user signed in to their own browser or app. It reco
 Wholesale pages carry separate basis, currency, tax, stock, date, and duplicate-candidate fields. A retail minimum requires the same product, region, full option, and two valid observations.
 
 The repository contains no accounts, cookies, tokens, private pages, or real orders.
+
+The loopback feed server is documented in [`docs/serve.md`](docs/serve.md). It is intentionally not a public relay.
