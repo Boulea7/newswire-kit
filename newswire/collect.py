@@ -14,7 +14,7 @@ from .model import normalize, parse_time, validate_source
 from .parse import parse_items
 
 # Re-fetch after parser changes. Do not lose access holds or stream checkpoints.
-PARSER_REVISION = 4
+PARSER_REVISION = 5
 
 
 def registry(files: list[Path]) -> list[dict]:

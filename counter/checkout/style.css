@@ -8,3 +8,26 @@ aside h2,#summary { color:var(--teal) }
 #choice { padding-top:8px }
 #failure { border-top:1px solid var(--line);padding-top:14px }
 #reason { width:auto;margin:0 }
+#actual,#preview { border-top:1px solid var(--line);padding-top:14px;margin-top:14px }
+#rows { list-style:none;padding:0 }
+#rows li { padding:12px 0;border-bottom:1px solid var(--line) }
+#rows strong, #rows b, #rows time { display:block }
+#rows b { font-weight:620 }
+#rows strong { margin:4px 0 0;color:#864309 }
+#rows [data-tone="quote"] strong { color:var(--teal) }
+#rows [data-tone="empty"] strong { color:var(--muted);font-weight:500 }
+#rows time, #rows details { color:var(--muted);font-size:.9rem }
+#rows time { font-variant-numeric:tabular-nums }
+#rows summary { width:fit-content;max-width:100%;padding:6px 0;cursor:pointer }
+#rows summary:focus-visible { outline:2px solid var(--teal);outline-offset:2px }
+#rows details p { margin:0;padding:4px 0 8px }
+
+#rows li, #notice, #warning { overflow-wrap:anywhere }
+#desk > div, .actions, #list { min-width:0 }
+#reason, #item, #terms select { max-width:100% }
+#verification p { font-size:.92rem }
+@media(max-width:540px) {
+  .grid { grid-template-columns:minmax(0,1fr) }
+  .wide { grid-column:auto }
+  #failure select { width:100% }
+}

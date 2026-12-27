@@ -13,7 +13,7 @@ python3 -B -m unittest discover -s tests -p test_new_user.py -v
 在同一个终端运行下方命令。每次都会新建目录，开头会打印位置。重复导入同一份文件会增加回执，新增版本数 `added` 为 0。打包需要空目录或新路径。
 
 ```sh
-demo=$(mktemp -d)
+demo=$(mktemp -d "${TMPDIR:-/tmp}/replay.XXXXXX")
 echo "$demo"
 db="$demo/news.sqlite3"
 end=2026-01-03T00:00:00Z

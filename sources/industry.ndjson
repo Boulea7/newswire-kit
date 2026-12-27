@@ -1,0 +1,9 @@
+{"id":"wallstreetcn","desk":"hardware","topic":"supply","origin":"report","family":"wallstreetcn","kind":"rss","url":"https://dedicated.wallstreetcn.com/rss.xml","note":"财经综合流，筛选研报转述和存储供需。报道时间与原研报日期分开核对。"}
+{"id":"chinanews-finance","desk":"hardware","topic":"business","origin":"report","family":"chinanews","kind":"rss","url":"https://www.chinanews.com.cn/rss/finance.xml"}
+{"id":"semiconductor-digest","desk":"hardware","topic":"supply","origin":"report","family":"semiconductor-digest","kind":"rss","url":"https://www.semiconductor-digest.com/feed/"}
+{"id":"eetimes","desk":"hardware","topic":"supply","origin":"report","family":"eetimes","kind":"rss","url":"https://www.eetimes.com/feed/"}
+{"id":"eetimes-tw","desk":"hardware","topic":"supply","origin":"report","family":"eetimes","kind":"rss","url":"https://www.eettaiwan.com/feed/"}
+{"id":"seagate-ir","desk":"hardware","topic":"storage","origin":"primary","family":"seagate","kind":"rss","url":"https://investors.seagate.com/rss/pressrelease.aspx"}
+{"id":"ssd-review","desk":"hardware","topic":"storage","origin":"report","family":"thessdreview","kind":"rss","url":"https://www.thessdreview.com/feed/"}
+{"id":"no-priors","desk":"hardware","topic":"business","origin":"primary","family":"nopriors","kind":"rss","url":"https://feeds.megaphone.fm/nopriors","note":"访谈节目元数据。用 GUID 查单集，节目简介不能代替受访者原话。"}
+{"id":"lex-fridman","desk":"hardware","topic":"business","origin":"primary","family":"lexfridman","kind":"rss","url":"https://lexfridman.com/feed/podcast/","note":"综合访谈节目元数据。核对嘉宾职务、录制时间和原话。"}

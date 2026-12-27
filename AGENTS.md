@@ -1,6 +1,13 @@
 # 协作入口
 
-先运行 `python -m unittest discover -s tests`。
+## 日报入口
+
+在项目根目录用 Python 3.11+，先运行 `python3 -B -m unittest discover -s tests`。如果任务是跑一期日报，按下列顺序操作。
+
+1. 新环境先执行 `python3 -B -m newswire.rehearse --out run/demo-01`。换用空路径，从 [review.md 的复核方法](docs/rehearse.md)检查两篇模拟材料。
+2. 锁定栏目和带时区的截稿时刻。先看本地来源清单和失败回执，[收集](docs/source-manifest.md)与[离线回放](docs/first-run.md)分开。新的一天缺少来源时明确标出，补导不能冒充截稿前实际看见。
+3. [一周筛查](docs/sweep.md)先给主编短索引。备用页可交给[本机初筛或无工具模型](docs/sweep-worker.md)，保留拒答与漏页。标题省略条件时先看[原文摘录](docs/context.md)，缺正文时[列出待核网页](docs/recovery.md)。按[证据 ID](docs/desk-index.md)回读，有全文时按[原稿段号](docs/reading-bridge.md)核对。涉及上市公司时再核[同日关联公告](docs/hkex.md)。
+4. 对每个入选事件列出时间、动作、影响对象、关键数字、条件、来源与反例。硬件区分单店标价、同款批发参考、限定优惠和普通结算。未核实则降级，保留无法确认的原因。只交付已核的公开摘要，记录模型耗用与召回缺口。
 
 工作原则
 

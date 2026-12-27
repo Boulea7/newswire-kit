@@ -24,19 +24,30 @@ CAPACITIES = {
 }
 CHIP = re.compile(r"(?<![A-Z0-9])(?:RTX|RX)?([0-9]{4}(?:D\s*V2|D|TI|XT|GRE)?)(?![0-9])")
 MEMORY = re.compile(r"(?<![0-9.])([0-9]{1,3})\s*GB?(?![A-Z0-9])")
-USED = re.compile("二手|冲新|充新|矿|拆机|工包|裸包|维修|翻新|拆封|返修|散装|瑕疵|官翻|展示机|成新|样品|开箱|退货|非全新|再制造|"
+NON_CARD = re.compile(
+    r"笔记本|游戏本|轻薄本|移动(?:显卡|端|版|平台|工作站|GPU)|移动独显|显卡(?:扩展)?坞|"
+    r"显卡(?:支架|转接线|延长线|保护套|散热垫)|通用配件|仅(?:风扇|背板|外壳|散热器)|"
+    r"LAP[ -]?TOP|NOTE[ -]?BOOK|MAX[ -]?Q|(?<![A-Z])MOBILE(?![A-Z])")
+USED = re.compile(r"闲置|自用转让|准新|九九新|九五新|样机|展示卡|样卡|拆机|(?<!未)拆(?:封|包|箱)|已拆|翻修|翻包|回收卡|"
+                  r"(?<!\d)(?:[1-9]\d?|9{3})\s*(?:成|%)?新|"
+                  "二手|冲新|充新|矿|工包|裸包|维修|翻新|返修|散装|瑕疵|官翻|展示机|成新|样品|开箱|退货|非全新|再制造|"
                   r"OPEN[ -]?BOX|SECOND[ -]?HAND|REFURB|PRE[ -]?OWNED|RENEWED|REPAIRED|NOT[ -]?NEW|\bUSED\b")
-SOLD = re.compile("缺货|无货|售罄|售完|断货|停产|OUT[ -]?OF[ -]?STOCK|SOLD[ -]?OUT|UNAVAILABLE")
+SOLD = re.compile(r"库存(?:量)?\s*(?:为|[:=])?\s*0+(?![\d.])|(?<!\d)0件?库存|无库存|库存不足|"
+                  r"缺货|无货|售罄|售完|断货|停产|OUT[ -]?OF[ -]?STOCK|SOLD[ -]?OUT|UNAVAILABLE")
 PRICE = re.compile(r"¥\s*([1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]{0,7})")
 
 
 # Only accept known annotations outside the identified product, seller and price.
-ANNOTATION = re.compile(r"全新|NEW|现货|有货|IN STOCK|未税|CNY|RMB|人民币|[-—]|[↑↓]\s*[0-9,]+")
+ANNOTATION = re.compile(r"全新(?:未拆(?:封|包|箱)?)?|NEW|现货|有货|IN STOCK|未税|CNY|RMB|人民币|[-—]|[↑↓]\s*[0-9,]+")
 TERMS = re.compile(
+    r"(?:不支持|无法|不能|不可|不)(?:配送|发货|送达)|超出配送范围|"
+    r"满\s*¥?\s*[0-9]|仅限|团购|拼团|月供|月付|每期|[0-9]{1,3}\s*期|"
+    r"(?:[2-9]|[1-9][0-9]{1,4}|[二两三四五六七八九十])\s*(?:件|台|张|套)\s*(?:及?以上|起|价|装|合计)|"
     r"会员|专享|补贴|券|预售|预付|[订定]金|尾款|首付|分期|以旧换新|满减|满返|返现|套餐|起购|起批|起售|起订|批量价|另计|加税|含票|税费|限购|折扣价|"
     r"租赁|租用|日租|月租|时租|租金|押金|租售|每(?:天|月)|元[/／](?:日|天|时|月)|RENTAL|LEASE|PER MONTH|"
     r"原价|划线|历史价|建议价|零售价|到手价|单购|搭售|另加|运费|包邮|(?<!不)含税|税后|非未税|"
-    r"日[元圆币]|日本?円|美元|港[币元]|欧元|英镑|[円$€£]|(?:JPY|USD|HKD|EUR|GBP|YEN)\b|"
+    r"日[元圆币]|日本?円|美元|美金|港[币元]|欧元|英镑|台[币幣]|韩元|澳元|加元|[円$€£₩]|"
+    r"(?<![A-Z])(?:JPY|USD|HKD|EUR|GBP|TWD|KRW|AUD|CAD|SGD|YEN)(?![A-Z])|"
     r"MEMBER|SUBSCRIBER|EXCLUSIVE|COUPON|REBATE|CASHBACK|SUBSID|BUNDLE|PRE[ -]?(?:ORDER|SALE)|DISCOUNT|VIP|PROMOTION|PLUS TAX|SHIPPING|FREIGHT|"
     r"DEPOSIT|DOWN PAYMENT|INSTALLMENT|TRADE[ -]?IN|MINIMUM ORDER|MSRP|LIST PRICE|RETAIL PRICE|"
     r"(?:TAX|VAT)[ -]?(?:INCL|PAID)|INCL(?:UDES?|UDING)?\.?\s*(?:TAX|VAT)")
@@ -69,8 +80,10 @@ def identify(model, spec):
         # GD6/7 is accepted only when the separate specification agrees.
         label = re.sub(r"(?<!\d)" + cap + "GD" + gen + r"(?![A-Z0-9])",cap + "GB",label)
     full = label + " " + spec
-    if USED.search(full):
+    if USED.search(full) or USED.search(full.replace(" ", "")):
         return {"reason": "condition"}
+    if NON_CARD.search(full) or NON_CARD.search(full.replace(" ", "")):
+        return {"reason": "non_desktop_card"}
     if re.search(r"[/、或?|]|随机|混搭|不详|待定|多款|任选|混发|RANDOM|MIXED|\bOR\b", full):
         return {"reason": "mixed_variant"}
     if TERMS.search(full):
@@ -104,7 +117,7 @@ def identify(model, spec):
     if len(cooling) > 1:
         return {"reason": "cooling"}
     variant = MEMORY.sub("", label[len(brands[0]):hit.start()] + " " + tail)
-    variant = re.sub(r"GEFORCE|RADEON|全新|NEW|BLACK|WHITE|盒装|盒包|黑色|白色|GDDR[567]|"
+    variant = re.sub(r"GEFORCE|RADEON|全新|未拆(?:封|包|箱)?|显卡本体|NEW|BLACK|WHITE|盒装|盒包|黑色|白色|GDDR[567]|"
                      r"[一单双二三四1234]风?扇|水冷|被动散热|[\W_]", "", variant)
     if not variant or variant in {"OC", "O", "显卡", "标准版", "未知", "普通版", "UNKNOWN", "STANDARD", "GPU"}:
         return {"reason": "variant"}
@@ -168,7 +181,7 @@ class ListParser(HTMLParser):
             self.row = defaultdict(list)
         metadata = clean(" ".join(attrs.get(k) or "" for k in
                                   ("class", "title", "aria-label", "alt", "data-currency")))
-        if TERMS.search(metadata) or USED.search(metadata) or SOLD.search(metadata):
+        if TERMS.search(metadata) or USED.search(metadata) or SOLD.search(metadata) or NON_CARD.search(metadata):
             if self.row is not None:
                 self.row["restricted"].append(True)
             elif self.table is not None:
@@ -291,6 +304,8 @@ def extract(row):
         return dict(result, reason="ambiguous_fields")
     if USED.search(text) or USED.search(compact):
         return dict(result, reason="condition")
+    if NON_CARD.search(text) or NON_CARD.search(compact):
+        return dict(result, reason="non_desktop_card")
     detected = identify(model,spec)
     field = row.get("brand_scope")
     if (field and detected.get("reason") == "brand" and
@@ -394,7 +409,7 @@ def snapshot(raw, observed):
     def restricted(text):
         compact = text.replace(" ", "")
         return any(pattern.search(text) or pattern.search(compact)
-                   for pattern in (TERMS, USED, SOLD))
+                   for pattern in (TERMS, USED, SOLD, NON_CARD))
 
     if parser.chip is not None or parser.scope is not None:
         raise ValueError("unterminated section or category link")

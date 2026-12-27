@@ -2,6 +2,8 @@
 
 Evidence-first collection, replay, and local retail observation tools for a daily news desk.
 
+**本机演练**　用 Python 3.11+ 在根目录执行 `python3 -B -m newswire.rehearse --out run/demo-01`，打开 `run/demo-01/review.md` 核对两篇模拟稿的限制。重复运行选新路径。[复核方法](docs/rehearse.md) · [一周筛查](docs/sweep.md) · [按编号选题](docs/desk-index.md) · [回读原稿](docs/reading-bridge.md)
+
 ## Quick start
 
 Requires Python 3.11 or newer.
@@ -27,9 +29,22 @@ The repository contains no accounts, cookies, tokens, private pages, or real ord
 The loopback feed server is documented in [`docs/serve.md`](docs/serve.md). It is intentionally not a public relay.
 
 - 每日来源时钟与失败回执：[docs/source-manifest.md](docs/source-manifest.md)
+- 港交所主板公告与同一发行人的关联文件：[docs/hkex.md](docs/hkex.md)
 
 
 ## 给新开的 Codex 或 Claude Code
+
+可以直接交给 Agent 这段任务，填上实际栏目、日期和时区。
+
+> 先读 AGENTS.md，做一期指定栏目日报。确认截稿时刻、已批准的来源、观察库与回执。对一周资料按天分栏，先看主索引。让无工具小模型逐页初筛剩余标题，记录漏页。终审按编号展开关键证据，区分当日变化与后续补充。每条列最早来源、可核对的数字、适用条件和待证问题。交回本地日报、漏项清单、成本和可复算命令。演练和历史回放不能充作当天的实测。
+
+[硬件行业与访谈](docs/industry-feeds.md) · [同款批发价](docs/wholesale-compare.md) · [本机核价](docs/retail-checkout.md) · [小模型初筛](docs/sweep-worker.md) · [RSS、JSON 与 SSE](docs/serve.md)
+
+对照价格时，先分开[经销商单价和含税单价](docs/dealer-table.md)、[显卡官网参考价](docs/brand-store.md)和[公开促销线索](docs/deal-leads.md)。一张表的多列只算一个来源。
+
+[比价页和厂商料号复核](docs/display-cards.md)把待确认规格、跨日标价和同店冲突分开记录。盒装与散片可能共用处理器规格代码。厂商料号与电商 SKU 须分别核对。
+
+[重复求助与真实故障](docs/forum.md) · [找采访章节和限制条件](docs/context.md) · [核对缺失正文](docs/recovery.md) · [从标题追回原段](docs/reread.md)
 
 1. 跑[离线回放](docs/first-run.md)，验证四个时间视图。历史补录单列，现场选题只取实际落库的窗口版本。
 2. 核对[来源时钟](docs/source-manifest.md)。只投递[小模型批次](docs/workers.md)给提炼者，编辑再按证据 ID 回到原文，核对首发、条件与独立性。

@@ -20,3 +20,4 @@
 {"id":"pytorch-research","desk":"ai","topic":"research","origin":"primary","family":"pytorch","kind":"rss","url":"https://pytorch.org/blog/feed/"}
 {"id":"microsoft-ai","desk":"ai","topic":"product","origin":"primary","family":"microsoft","kind":"manual","url":"https://blogs.microsoft.com/"}
 {"id":"meta-news","desk":"ai","topic":"product","origin":"primary","family":"meta","kind":"rss","url":"https://about.fb.com/news/feed/"}
+{"id":"hkex-ai","desk":"ai","topic":"filing","origin":"primary","family":"hkex","kind":"manual","url":"https://www1.hkexnews.hk/listedco/listconews/index/lci.html?lang=zh","note":"按 docs/hkex.md 查算力、模型和机器人合作，分开记录签约、发放和完成时间"}

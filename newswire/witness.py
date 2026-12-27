@@ -7,7 +7,7 @@ from re import fullmatch
 from unicodedata import normalize
 
 from .model import parse_time
-from .retail import audit
+from .retail import PRACTICE_PREFIXES, audit, known_product_label
 
 MARKETS = ("jd", "taobao", "tmall", "pdd", "douyin")
 IDENTITY = ("platform", "channel", "region", "item_id", "sku_id")
@@ -115,6 +115,8 @@ def _join(witness, review, watches, stop):
     if review.keys() != CHECKS or not _id(review["watch"]) or review["watch"] not in watches:
         raise ValueError("invalid_review")
     item = watches[review["watch"]]
+    if any(not known_product_label(item[k]) for k in ("model", "shop", "brand", "selection")):
+        raise ValueError("unknown_product")
     if review["permission"] != PERMISSIONS[witness["via"]]:
         raise ValueError("permission_not_confirmed")
     if (not _same_product(review["product"], item)
@@ -154,8 +156,8 @@ def _join(witness, review, watches, stop):
 
 
 def _linked(witnesses, reviews, watches, stop):
-    """Timestamped links only. Manual v2 is bound locally at observation time."""
-    links = {}
+    """Bound observations can stop an older price without establishing a new one."""
+    late, links = {}, {}
     for review in reviews:
         key = review.get("watch")
         if not _id(key) or key not in watches:
@@ -164,7 +166,9 @@ def _linked(witnesses, reviews, watches, stop):
             checked = parse_time(review.get("checked_at"))
         except ValueError:
             continue
-        if checked < stop and _same_product(review.get("product"), watches[key]):
+        if checked >= stop:
+            late[review["evidence"]] = review.get("origin")
+        elif _same_product(review.get("product"), watches[key]):
             links[review["evidence"]] = (key, checked)
     timeline = defaultdict(dict)
     for number, w in enumerate(witnesses, 1):
@@ -179,7 +183,12 @@ def _linked(witnesses, reviews, watches, stop):
         key, checked = links.get(w["evidence"], (None,None))
         if checked is not None and checked < t:
             key = None
-        if w.get("via") == "manual" and w.get("v") == 2:
+        if w.get("v") == 2 and w.get("via") in ("manual", "file"):
+            # A file's sampling time is not the import time. Pending imports
+            # from the supplied snapshot interrupt comparisons. Explicitly
+            # later reviews / historical backfills cannot change an earlier cut.
+            if w["evidence"] in late and (w["via"] == "file" or late[w["evidence"]] == "backfill"):
+                continue
             product = w.get("product")
             key = product.get("watch") if isinstance(product,dict) else None
         if not _id(key) or key not in watches:
@@ -191,7 +200,7 @@ def _linked(witnesses, reviews, watches, stop):
     return {key:sorted(times.items()) for key,times in timeline.items()}
 
 
-def _movement(timeline, eligible, cutoff, live):
+def _movement(timeline, eligible, cutoff, live, practice):
     """Retain the two latest observation slots including unresolved ones."""
     by_line = {entry["line"]:entry["offer"] for entry in eligible}
     changes, skipped = [], []
@@ -203,12 +212,25 @@ def _movement(timeline, eligible, cutoff, live):
         if left not in by_line or right not in by_line:
             skipped.append(dict(pair,reasons=["conflicting_time" if not left or not right else "verification_gap"]))
             continue
-        res = audit([by_line[left], by_line[right]], cutoff=cutoff, live=live)
+        res = audit([by_line[left], by_line[right]], cutoff=cutoff, live=live, practice=practice)
         if res["skipped_changes"]:
             skipped.append(dict(pair,reasons=res["skipped_changes"][0]["reasons"]))
         for delta in res["changes"]:
             changes.append(dict(pair,**delta))
     return changes,skipped
+
+
+def _ocr_collisions(witnesses, eligible):
+    """Two names for one unbound pair cannot establish independent shop coverage."""
+    by_pair = defaultdict(list)
+    for entry in eligible:
+        w = witnesses[entry["line"] - 1]
+        if w["via"] == "ocr":
+            pair = tuple((parse_time(s["at"]), _exact(s["selection"]), s["stock"],
+                          s["top_fen"], s["button_fen"]) for s in w["samples"])
+            by_pair[w["platform"], pair].append(entry)
+    return {entry["line"] for group in by_pair.values()
+            if len({r["watch"] for r in group}) > 1 for entry in group}
 
 
 def reconcile(witnesses, reviews, watchlist, *, cutoff, live=True):
@@ -229,7 +251,7 @@ def reconcile(witnesses, reviews, watchlist, *, cutoff, live=True):
         if _id(key):
             if key in seen:
                 raise ValueError("repeated witness")
-            if key.startswith(("practice-","w-example-")) and not practice:
+            if key.casefold().startswith(PRACTICE_PREFIXES) and not practice:
                 raise ValueError("practice evidence in a personal batch")
             seen.add(key)
         review = approvals.get(key) if _id(key) else None
@@ -242,23 +264,29 @@ def reconcile(witnesses, reviews, watchlist, *, cutoff, live=True):
         offers.append(item)
     if approvals.keys() - seen:
         raise ValueError("review without a matching witness")
-    result = audit(offers, cutoff=cutoff, live=live)
+    result = audit(offers, cutoff=cutoff, live=live, practice=practice)
     eligible = []
     for issue in result["issues"]:
         rejected.append(dict(**refs[issue["line"]],reason=",".join(issue["reasons"])))
     for entry in result["eligible"]:
         pos = entry["line"]
         eligible.append(dict(**refs[pos],offer=offers[pos-1]))
+    collisions = _ocr_collisions(witnesses, eligible)
+    if collisions:
+        rejected.extend(dict(line=e["line"],watch=e["watch"],reason="ocr_pair_collision")
+                        for e in eligible if e["line"] in collisions)
+        eligible = [e for e in eligible if e["line"] not in collisions]
     timeline = _linked(witnesses,reviews,watches,stop)
-    changes, skipped = _movement(timeline,eligible,cutoff,live)
+    changes, skipped = _movement(timeline,eligible,cutoff,live,practice)
     return dict(cutoff=cutoff,live=live,practice=practice,
                 changes=changes, skipped_changes=skipped,
                 counts=dict(witnesses=len(witnesses),eligible=len(eligible),rejected=len(rejected)),
                 eligible=eligible,rejected=sorted(rejected,key=lambda x:x["line"]))
 
 
-def board(witnesses, reviews, watchlist, *, cutoff, hours=24, live=True, observed_before=None):
-    """Per-model minima for a fixed cohort of domestic, single-unit, ordinary offers.
+def board(witnesses, reviews, watchlist, *, cutoff, hours=24, live=True, observed_before=None,
+          start_at=None):
+    """Per-option minima for a fixed cohort of domestic, single-unit, ordinary offers.
 
     An unresolved observation suspends its watch. A previous value is never used
     as today's price. User-defined groups cannot be compared across regions.
@@ -272,6 +300,10 @@ def board(witnesses, reviews, watchlist, *, cutoff, hours=24, live=True, observe
     if stop > review_stop:
         raise ValueError("observation window cannot end after the review cutoff")
     start = stop-timedelta(hours=hours)
+    if start_at is not None:
+        start = max(parse_time(start_at), start)
+        if start >= stop:
+            raise ValueError("start_at must precede the end of the observation window")
     watches = catalog(watchlist)
     result = reconcile(witnesses,reviews,watchlist,cutoff=cutoff,live=live)
     eligible = {r["line"]:r["offer"] for r in result["eligible"]}
@@ -294,7 +326,9 @@ def board(witnesses, reviews, watchlist, *, cutoff, hours=24, live=True, observe
             if offer:
                 reviewed = offer["recorded_at"]
                 origin = offer["origin"]
-                if item["edition"] != "domestic":
+                if parse_time(witnesses[number - 1]["samples"][0]["at"]) < start:
+                    state = "crosses_window_start"
+                elif item["edition"] != "domestic":
                     state = "edition_out_of_scope"
                 elif offer["ends_at"] and parse_time(offer["ends_at"]) <= stop:
                     state = "expired"
@@ -313,27 +347,29 @@ def board(witnesses, reviews, watchlist, *, cutoff, hours=24, live=True, observe
                                  observed=latest[key][0].isoformat() if key in latest else None))
     groups = []
     for (region,model,capacity),items in sorted(cells.items()):
-        good = [r for r in items if r["status"]=="included"]
-        mins = {}
-        for row in good:
-            platform = row["platform"]
-            mins[platform] = min(row["price_fen"],mins.get(platform,row["price_fen"]))
-        low = min(mins.values(),default=None)
         options = defaultdict(list)
         for r in items:
             options[r["brand"],r["variant"],r["pack"],r["selection"]].append(r)
         variants = []
         for (brand,variant,pack,selection), candidates in sorted(options.items()):
             included = [r for r in candidates if r["status"]=="included"]
-            floor = min((r["price_fen"] for r in included),default=None)
+            mins = {}
+            for row in included:
+                platform = row["platform"]
+                mins[platform] = min(row["price_fen"], mins.get(platform, row["price_fen"]))
+            floor = min(mins.values(), default=None)
             variants.append(dict(brand=brand,variant=variant,pack=pack,selection=selection,
-                                 tracked=len(candidates), covered=len(included),minimum_fen=floor,
+                                 tracked=len(candidates), covered=len(included),minimum_fen=floor,minima_fen=mins,
                                  tied=[r["watch"] for r in included if r["price_fen"] == floor]))
+        only = variants[0] if len(variants) == 1 else None
         groups.append(dict(region=region,model=model,capacity=capacity,tracked=len(items),
-                           variants=variants,
-                           covered=len(good),minima_fen=mins,minimum_fen=low,
-                           tied=[r["watch"] for r in good if r["price_fen"]==low],samples=items))
+                           variants=variants,mixed_options=only is None,
+                           covered=sum(v["covered"] for v in variants),
+                           minima_fen=only["minima_fen"] if only else {},
+                           minimum_fen=only["minimum_fen"] if only else None,
+                           tied=only["tied"] if only else [],samples=items))
     return dict(cutoff=cutoff, observed_before=observed_before or cutoff, window_hours=hours,
+                window_start=start.isoformat(),
                 mode="live" if live else "retrospective", live=live, practice=result["practice"],
                 scope="practice_only" if result["practice"] else "local_watchlist_only",
                 included_later=sum(row["later_review"] and row["status"]=="included"

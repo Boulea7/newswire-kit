@@ -15,3 +15,4 @@
 {"id":"notebookcheck","desk":"hardware","topic":"laptops","origin":"report","family":"notebookcheck","kind":"rss","url":"https://www.notebookcheck.net/News.152.100.html?type=100"}
 {"id":"techspot","desk":"hardware","topic":"cpu","origin":"report","family":"techspot","kind":"rss","url":"https://www.techspot.com/backend.xml"}
 {"id":"geizhals-alt","desk":"hardware","topic":"retail","origin":"retail","family":"geizhals","kind":"manual","url":"https://geizhals.de/","note":"只比较相同币种、税费和市场口径"}
+{"id":"hkex-hardware","desk":"hardware","topic":"filing","origin":"primary","family":"hkex","kind":"manual","url":"https://www1.hkexnews.hk/listedco/listconews/index/lci.html?lang=zh","note":"用 docs/hkex.md 核对产能、采购、股权和先决条件，发行人相同的公告不算独立来源"}

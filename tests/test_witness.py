@@ -1,6 +1,7 @@
 from copy import deepcopy
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from newswire.files import lines
 from newswire.witness import board, catalog, reconcile
@@ -203,8 +204,84 @@ class WitnessTest(unittest.TestCase):
         self.catalog[0]["variant"]="无线版"
         self.checked[0]["product"]["variant"]="无线版"
         group=self.result()["groups"][0]
-        self.assertEqual(group["minimum_fen"],169900)
+        self.assertTrue(group["mixed_options"])
+        self.assertIsNone(group["minimum_fen"])
+        self.assertEqual((group["minima_fen"],group["tied"]), ({},[]))
+        self.assertEqual(group["covered"], 3)
         prices={r["variant"]:r["minimum_fen"] for r in group["variants"]}
         self.assertEqual(prices["无线版"],189000)
+        self.assertEqual(prices["标准装"],169900)
+        self.assertEqual(next(v["minima_fen"] for v in group["variants"]
+                              if v["variant"]=="无线版"), {"jd":189000})
         self.assertEqual(group["samples"][0]["variant"],"无线版")
 
+    def test_window_requires_both_readings(self):
+        result = self.result(start_at="2026-01-02T09:10:01+08:00")
+        self.assertEqual(result["status"]["crosses_window_start"], 1)
+        self.assertNotIn("jd", result["groups"][0]["minima_fen"])
+        self.assertEqual(self.result(start_at="2026-01-02T01:10:00Z")["status"]["included"], 3)
+        self.assertEqual(self.result(start_at="2026-01-02T09:59:00+08:00")["status"], {"not_seen":7})
+        with self.assertRaises(ValueError):
+            self.result(start_at=STOP)
+
+    def test_shared_ocr_pair_distinct_shops(self):
+        first = self.raw[0]
+        first["via"] = "ocr"
+        review = self.checked[0]
+        review["permission"] = "media_authorized"
+        other = dict(self.catalog[0], watch="other", shop="另一店", sku_id="OtherS",item_id="OtherP")
+        self.catalog.append(other)
+        self.raw.append(dict(deepcopy(first), evidence="another-ocr"))
+        second = dict(review, product=other, watch="other", evidence="another-ocr")
+        self.checked.append(second)
+        self.assertEqual(self.result()["status"]["ocr_pair_collision"], 2)
+        self.assertNotIn("jd", self.result()["groups"][0]["minima_fen"])
+        second["checked_at"] = STOP
+        self.assertEqual(self.result()["status"]["included"], 3)
+        second["checked_at"] = review["checked_at"]
+        self.raw[-1]["samples"][0]["at"] = "2026-01-02T09:09:59+08:00"
+        self.assertEqual(self.result()["status"]["included"], 4)
+
+    def test_pending_export_suspends_old_price_and_change(self):
+        self.add_manual(31, amount=10000)
+        self.add_manual(32, stock="sold_out", approve=False)
+        pending = self.raw[-1]
+        pending.update(via="file", evidence="file-out-of-stock")
+        self.assertEqual(self.result()["status"]["stock_not_confirmed"], 1)
+        self.checked.append(dict(evidence=pending["evidence"], watch=self.catalog[0]["watch"],
+                                 approved=False))
+        sample = self.result()["groups"][0]["samples"][0]
+        self.assertEqual(sample["status"], "stock_not_confirmed")
+        self.assertIsNone(sample["price_fen"])
+        self.add_manual(33, amount=6000)
+        result = reconcile(self.raw, self.checked, self.catalog, cutoff=STOP)
+        self.assertFalse(result["changes"])
+        self.assertEqual(result["skipped_changes"][0]["reasons"], ["verification_gap"])
+
+    def test_export_does_not_block_another_sku_or_an_earlier_cut(self):
+        self.add_manual(31, amount=10000)
+        before = self.result()["groups"]
+        self.add_manual(32, stock="sold_out", approve=False)
+        w = self.raw[-1]
+        w["via"] = "file"
+        with patch.dict(w["product"], sku_id="changed"):
+            self.assertEqual(self.result()["groups"], before)
+        self.checked.append(dict(evidence=w["evidence"], watch=w["product"]["watch"], approved=False,
+                                 product=w["product"], checked_at=STOP))
+        self.assertEqual(self.result()["groups"], before)
+        self.checked[-1]["checked_at"] = "2026-01-02T09:59:59+08:00"
+        self.assertEqual(self.result()["status"]["stock_not_confirmed"], 1)
+        replay = self.result(live=False, observed_before=w["observed_at"])
+        self.assertEqual(replay["groups"][0]["minimum_fen"], 10000)
+        self.assertEqual(replay["included_later"], 1)
+
+    def test_late_backfill_does_not_erase_earlier_manual_price(self):
+        self.add_manual(31, amount=10000)
+        self.add_manual(32, stock="sold_out")
+        self.checked[-1].update(origin="backfill", checked_at=STOP)
+        self.assertEqual(self.result()["groups"][0]["minimum_fen"], 10000)
+
+    def test_placeholder_product_not_included(self):
+        self.catalog[0]["shop"] = "待确认"
+        self.checked[0]["product"]["shop"] = "待确认"
+        self.assertEqual(self.rejected()[1], "unknown_product")

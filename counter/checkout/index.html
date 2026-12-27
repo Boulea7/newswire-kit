@@ -31,6 +31,14 @@
 <form autocomplete="off" id="read">
 <h2 id="step">第 1 次读数</h2>
 <p>两次间隔 0.8 至 30 秒。仅在两处均为完整含运费人民币总额时记录。金额单位为元。</p>
+<div id="actual" hidden>
+<p>每次从确认页重新抄录，勿照抄清单。任一项看不见，请直接保存「编号或店铺不可见」。</p>
+<div class="grid">
+<label>实际 SKU 号<input name="actual_sku" maxlength="80" autocapitalize="off" spellcheck="false"></label>
+<label>实际商品号<input name="actual_item_id" maxlength="80" autocapitalize="off" spellcheck="false"></label>
+<label>配送区县代码<input name="actual_region" placeholder="如 CN-310101" maxlength="9"></label>
+<label>实际店铺全名<input name="actual_shop" maxlength="80"></label>
+</div></div>
 <div class="grid">
 <label class="wide">已选规格原文<input name="selection" maxlength="80"></label>
 <label>库存<select name="stock"><option value="">请选择</option><option value="in_stock">有货</option><option value="sold_out">售罄</option><option value="unknown">未确认</option></select></label>
@@ -49,16 +57,28 @@
 <label>运费<input name="shipping" inputmode="decimal"></label>
 <label>复核含运总额<input name="total" inputmode="decimal"></label>
 <label>列表价来源<select name="listing"><option value="">请选择</option><option value="detail">详情直达</option><option value="listed">有列表价</option></select></label>
-<label id="list" hidden>列表价<input name="list" inputmode="decimal"></label>
-<label class="wide">优惠条件<select name="terms"><option value="">请选择</option><option value="none">无会员、补贴、券或限时优惠</option><option value="conditional">有公开优惠条件</option></select></label>
+<div id="list" hidden><label>列表价<input name="list" inputmode="decimal"></label>
+<label id="listSku">该列表价对应的 SKU<input name="list_sku" maxlength="80"></label></div>
+<label class="wide">优惠条件<select name="terms"><option value="">请选择</option><option value="none">普通单买，无任何附加条件</option><option value="conditional">有公开优惠条件</option></select></label>
 </div>
 <div class="grid" id="conditional" hidden>
 <label>会员要求<input name="member" placeholder="无填 none" maxlength="80"></label>
-<label>补贴条件<input name="subsidy" placeholder="无填 none" maxlength="80"></label>
-<label>优惠券规则<input name="coupon" placeholder="无填 none" maxlength="80"></label>
+<label>补贴或拼团等条件<input name="subsidy" placeholder="无填 none" maxlength="80"></label>
+<label>优惠券规则<input name="coupon" placeholder="如满100减10，无填 none" maxlength="80"></label>
 <label>活动开始（北京时间）<input type="datetime-local" step="1" name="start"></label>
 <label>活动结束（北京时间）<input type="datetime-local" step="1" name="end"></label>
 </div>
+<fieldset id="verification"><legend>再次核对当前选项与购买方式</legend>
+<p>换过规格请重新查看优惠明细。同一销售主体用同一代号，不填个人信息。拼团须在条件中注明人数，不清楚请保存待核。</p>
+<div class="grid">
+<label>明细对应的 SKU<input name="final_sku" maxlength="80"></label>
+<label>销售主体代号<input name="seller_key" placeholder="如 shopA" maxlength="32"></label>
+<label>购买方式<select name="purchase"><option value="">请选择</option><option value="single">普通单买</option><option value="conditional">拼团、直播或会员专享</option></select></label>
+</div>
+<label class="tick"><input type="checkbox" name="delivery">已核实销售主体、本区可配送、含税且可开票</label>
+<label class="tick"><input type="checkbox" name="specVerified">型号、料号、单位及套内件数一致，优惠适用于当前 SKU</label>
+<label class="tick"><input type="checkbox" name="selfVerified">如标自营，已核对平台自营标记与销售主体</label>
+</fieldset>
 <label class="tick"><input type="checkbox" name="permission">获准记录本次核价</label>
 <label class="tick"><input type="checkbox" name="verified">已复查商品、库存、含运总额和全部条件</label>
 <label class="tick"><input type="checkbox" name="publicOffer">无个人券、新客权益或其他专属优惠</label>
@@ -66,8 +86,16 @@
 </form>
 <p role="alert" id="warning"></p>
 <div class="actions" id="failure">
-<select id="reason" aria-label="待核原因"><option value="">选择待核原因</option><option value="login">需要登录</option><option value="challenge">需要验证</option><option value="sold_out">售罄</option><option value="unclear">库存或价格不明</option><option value="personal">个人优惠</option><option value="mismatch">规格或金额不符</option><option value="incomplete">超时或证据不全</option></select>
+<select id="reason" aria-label="待核原因"><option value="">选择待核原因</option><option value="login">需要登录</option><option value="challenge">需要验证</option><option value="sold_out">售罄</option><option value="unclear">库存或价格不明</option><option value="personal">个人优惠</option><option value="mismatch">规格或金额不符</option><option value="identity_missing">编号或店铺不可见</option><option value="clock_anomaly">时钟异常</option><option value="incomplete">超时或证据不全</option></select>
 <button id="reject">保存待核</button></div>
 </div></div>
+<section id="preview" hidden>
+<div class="bar"><h2>逐规格预览与缺口</h2>
+<div class="actions"><label class="tick"><input type="checkbox" id="today">仅北京时间今天</label>
+<button id="refresh">刷新预览</button></div></div>
+<p id="asof"></p>
+<p>每个清单项只显示最新一次。条件价单列，领取资格未验证。导出后用本地报告复核，勿跨规格比价。</p>
+<ul id="rows"></ul>
+</section>
 </main>
 </body></html>

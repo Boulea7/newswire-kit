@@ -16,6 +16,8 @@ _RDF = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
 _RSS1 = "{http://purl.org/rss/1.0/}"
 _DC = "{http://purl.org/dc/elements/1.1/}"
 _CONTENT = "{http://purl.org/rss/1.0/modules/content/}"
+_NO_PRIORS = "https://feeds.megaphone.fm/nopriors"
+_EPISODE_ID = re.compile(r"[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}", re.I | re.ASCII)
 _RSS_TIME = re.compile(
     r"(?:[a-z]{3},\s*)?\d{1,2}\s+[a-z]{3}\s+(?P<year>\d{2}|\d{4})\s+"
     r"\d{1,2}:\d{2}(?::\d{2})?\s+(?:GMT|UTC|[+-](?:[01]\d|2[0-3])[0-5]\d)",
@@ -252,6 +254,19 @@ def parse_items(source: dict, body: bytes, *, observed: str, mode: str = "captur
                 raise ValueError("invalid SSE event")
             continue
         title, url, text, timestamp = fields
+        if kind == "rss" and source.get("url") == _NO_PRIORS:
+            # Most episodes have no link. A fragment identifies the item in the
+            # saved RSS, without following a media enclosure or claiming a permalink.
+            guid = _field(item, "guid")
+            if (url or "").strip() in ("", "https://no-priors.com/", "https://no-priors.com"):
+                if not _EPISODE_ID.fullmatch(guid):
+                    continue
+                url = _NO_PRIORS + "#" + guid.lower()
+            # In this feed the RFC 5322 §3.3 -0000 gives the UTC instant
+            # but no local zone. Keep the ordinary parser conservative.
+            if (isinstance(timestamp, str) and timestamp.strip().endswith(" -0000")
+                    and _RSS_TIME.fullmatch(timestamp.strip())):
+                timestamp = timestamp.strip()[:-5] + "+0000"
         try:
             if not isinstance(url, str):
                 raise ValueError("missing URL")

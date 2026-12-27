@@ -201,3 +201,19 @@ class RetailTests(unittest.TestCase):
         self.assertTrue({"taobao","jd","pdd","douyin"} <= {r["platform"] for r in result["eligible"]})
         self.assertTrue(result["changes"])
         self.assertTrue(result["issues"])
+
+    def test_practice_prefixes_are_isolated_without_a_catalog(self):
+        for prefix in ("practice-", "W-Example-", "demo-"):
+            demo = sample(evidence=prefix + "only")
+            self.assertEqual(report(demo)["scope"], "practice_only")
+            with self.assertRaisesRegex(ValueError, "separate practice"):
+                report(demo, sample(11))
+            self.assertTrue(report(demo, sample(11), practice=True)["practice"])
+        self.assertFalse(report(sample())["practice"])
+
+    def test_placeholder_is_not_a_specification(self):
+        for value in ("待确认", "请选择", "unsure", "none", "？"):
+            row = sample(capacity=value)
+            for read in row["reads"]:
+                read["capacity"] = value
+            self.assertFalse(report(row)["eligible"])

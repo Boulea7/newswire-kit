@@ -45,7 +45,7 @@ def _key(s):
 
 
 def _matches(s, expected):
-    return _key(s) == expected or _key(re.split(r"\s[–—|-]\s|[|｜]", s, 1)[0]) == expected
+    return _key(s) == expected or _key(re.split(r"\s[–—|-]\s|[|｜]", s, maxsplit=1)[0]) == expected
 
 
 def _articles(obj):

@@ -5,6 +5,9 @@ from datetime import UTC, datetime, timedelta
 import re
 
 
+PRACTICE_PREFIXES = ("practice-", "w-example-", "demo-")
+_UNKNOWN = {"unknown", "unsure", "?", "？", "-", "未知", "未确认", "待确认", "未选择", "请选择",
+            "不详", "不确定", "n/a", "na", "null"}
 _MARKETS = {"taobao", "tmall", "jd", "pdd", "douyin"}
 _KEY = ("platform", "channel", "region", "item_id", "sku_id")
 _SELECTION = ("sku_id", "variant", "capacity", "pack")
@@ -32,11 +35,15 @@ def _instant(value):
 def _label(value):
     return (isinstance(value, str) and 0 < len(value) <= 120
             and value.strip() == value and value.isprintable()
-            and value.casefold() not in {"unknown", "?", "未知", "未确认", "n/a", "na", "null"})
+            and value.casefold() not in _UNKNOWN)
+
+
+def known_product_label(value):
+    return _label(value) and value.casefold() != "none"
 
 
 def _identifier(value):
-    return _label(value) and value.casefold() != "none" and bool(_ID.fullmatch(value))
+    return known_product_label(value) and bool(_ID.fullmatch(value))
 
 
 def _money(value):
@@ -67,7 +74,7 @@ def _verify_offer(row, observed, cutoff, live):
         return
     if not _identifier(row["evidence"]):
         yield "invalid_evidence"
-    if not _label(row["variant"]) or not _label(row["capacity"]):
+    if any(not known_product_label(row[k]) for k in ("variant", "capacity")):
         yield "unknown_selection"
     if type(row["pack"]) is not int or row["pack"] != 1:
         yield "not_single_unit"
@@ -122,7 +129,7 @@ def _comparison_exclusions(prev, curr):
         yield "terms_changed"
 
 
-def audit(rows: list[dict], *, cutoff: str, live: bool = True) -> dict:
+def audit(rows: list[dict], *, cutoff: str, live: bool = True, practice: bool = False) -> dict:
     """Return verified samples, latest adjacent price changes and row diagnostics.
 
     Both observation and recording must precede cutoff. Only replay includes
@@ -134,6 +141,17 @@ def audit(rows: list[dict], *, cutoff: str, live: bool = True) -> dict:
         raise ValueError("cutoff must be an ISO timestamp with a UTC offset")
     if type(live) is not bool:
         raise ValueError("live must be a boolean")
+
+    # A known practice catalog can also have unmarked, random file IDs.
+    # The standalone retail CLI has no catalog, so separate reserved example IDs.
+    if type(practice) is not bool:
+        raise ValueError("practice must be a boolean")
+    if not practice:
+        modes = {row["evidence"].casefold().startswith(PRACTICE_PREFIXES) for row in rows
+                 if isinstance(row, dict) and _identifier(row.get("evidence"))}
+        if len(modes) > 1:
+            raise ValueError("separate practice and personal offers")
+        practice = True in modes
 
     problems = defaultdict(list)
     timelines = defaultdict(list)
@@ -210,7 +228,8 @@ def audit(rows: list[dict], *, cutoff: str, live: bool = True) -> dict:
 
     issues = [{"line": n, "reasons": reasons} for n, reasons in sorted(problems.items())]
     return {
-        "cutoff": cutoff, "live": live,
+        "cutoff": cutoff, "live": live, "practice": practice,
+        "scope": "practice_only" if practice else "local_offers_only",
         "counts": {"rows": len(rows), "eligible": len(eligible),
                    "changes": len(changes), "issues": len(issues)},
         "eligible": eligible, "changes": changes, "skipped_changes": skipped_changes,

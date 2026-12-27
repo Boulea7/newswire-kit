@@ -47,6 +47,39 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(answer[3]["times"], ["2026-01-01T12:00:00Z"])
         self.assertEqual(answer[3]["figures"], ["12.5%"])
 
+    def test_verbatim_units(self):
+        samples = [
+            ("压力测试 8 小时，持续 12 周，功耗 11 W。", ["8 小时", "12 周", "11 W"]),
+            ("8 hours, 12 weeks, 11 watts.", ["8 hours", "12 weeks", "11 watts"]),
+            ("3 万美元、4百万美元、5万亿元、6 万亿、7 千万美元。",
+             ["3 万美元", "4百万美元", "5万亿元", "6 万亿", "7 千万美元"]),
+            ("10 billion, 2.5 million dollars, 3 trillion USD.",
+             ["10 billion", "2.5 million dollars", "3 trillion USD"]),
+            ("增长 +12.5％，下降 2 个百分点。", ["+12.5％", "2 个百分点"]),
+            ("−3.5 percent, 2 percentage points, 10 %.", ["−3.5 percent", "2 percentage points", "10 %"]),
+            ("16 GB内存，8 GiB/s，100 Gbps，3 Mpps，20 ms。",
+             ["16 GB", "8 GiB/s", "100 Gbps", "3 Mpps", "20 ms"]),
+            ("1 GB/s, 1 Gb/s, 1 Gbit/s, 1 GiB, 1 MBps.", ["1 GB/s", "1 Gb/s", "1 Gbit/s", "1 GiB", "1 MBps"]),
+            ("128K tokens, $2/M tokens, 60 tokens/s.", ["128K tokens", "$2/M tokens", "60 tokens/s"]),
+        ]
+        for text, figures in samples:
+            with self.subTest(text=text):
+                job, = jobs([card(excerpt=text)])
+                row, = extract(job)
+                self.assertEqual(row["quote"], text)
+                self.assertEqual(row["figures"], figures)
+                self.assertEqual(verify(job, [row]), [row])
+
+    def test_unknown_units_and_word_prefixes_stay_unresolved(self):
+        text = "12 workers, 3 boards, 14 GB/something, 5 GHzBoost, 18 GB/, 9."
+        job, = jobs([card(excerpt=text)])
+        row, = extract(job)
+        self.assertEqual(row["figures"], ["12", "3", "14", "5", "18", "9"])
+        self.assertEqual(row["review"], "check_units_dates")
+        self.assertEqual(row["quote"], text)
+        with self.assertRaises(ValueError):
+            verify(job, [dict(row, figures=["12 w", "3 b", "14 GB/s", "5 GHz", "18 GB", "9"])])
+
     def test_verify(self):
         job, = jobs([card(), card(2, title="新处理器", excerpt="")])
         a, b = extract(job)

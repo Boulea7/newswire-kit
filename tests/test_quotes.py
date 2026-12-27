@@ -59,6 +59,40 @@ class QuotesTests(unittest.TestCase):
         for price in ("¥0", "¥1,23", "¥-2", "¥1起", "¥1-2", "待询"):
             self.assertIsNone(capture(1, row(price=price))["rows"][0]["price"])
 
+    def test_desktop_card_scope(self):
+        for label in ("笔记本电脑", "Laptop GPU", "游戏本", "移动版", "移动显卡", "Mobile GPU",
+                      "Max-Q", "Notebook", "适用笔记本和台式机的通用配件", "显卡支架", "仅背板"):
+            with self.subTest(label=label):
+                bad = row().replace("星砂", "星砂 " + label)
+                current = capture(2, bad, row("normal"))
+                self.assertEqual(current["counts"], {"non_desktop_card": 1, "priced": 1})
+                self.assertIsNone(current["rows"][0]["price"])
+                self.assertIsNone(compare(capture(1, row()), current)["items"][0]["delta"])
+        for bad in (row(spec="16GB GDDR7 Laptop"), row(extra="<td>移动版</td>"),
+                    "<caption>游戏本</caption>" + row(), row(extra='<td><img alt="移动显卡"></td>')):
+            self.assertEqual(capture(1, bad)["coverage"]["priced"], 0)
+        for title in ("星砂 游戏显卡", "星砂 游戏卡", "星砂 GAMING", "星砂 显卡本体", "星砂 全新未拆封"):
+            self.assertEqual(capture(1, row().replace("星砂", title))["coverage"]["priced"], 1)
+
+    def test_used_condition_and_sealed_stock(self):
+        for label in ("99新", "95 新", "九成新", "闲置自用", "拆机显卡本体", "拆封", "展示样机",
+                      "全新未拆 99新", "全新包装 翻新卡", "已拆包", "样卡"):
+            with self.subTest(label=label):
+                result = capture(1, row().replace("星砂", "星砂 " + label))["rows"][0]
+                self.assertEqual(result["reason"], "condition")
+                self.assertIsNone(result["price"])
+        for label in ("全新未拆", "全新未拆封", "全新未拆箱"):
+            result = capture(1, row(extra=f"<td>{label}</td>"))["rows"][0]
+            self.assertEqual(result["condition"], "new_marked")
+            self.assertEqual(result["price"], 1234)
+        self.assertEqual(identify("华硕 RTX5060 全新未拆封 显卡本体", "8GB"), {"reason": "variant"})
+
+    def test_stock_and_currency_inside_model(self):
+        for text, reason in (("库存为0 现货", "out_of_stock"), ("不配送 有货", "incomparable_terms"),
+                             ("100USD", "incomparable_terms"), ("台币", "incomparable_terms")):
+            with self.subTest(text=text):
+                self.assertEqual(capture(1, row().replace("星砂", "星砂 " + text))["counts"], {reason: 1})
+
     def test_identity(self):
         self.assertEqual(identify("影驰5090D V2 雪山水冷", "24GB")["chip"], "RTX 5090DV2")
         self.assertEqual(identify("微星RX9070 GRE 流沙三风扇", "12GB")["chip"], "RX 9070GRE")
@@ -117,6 +151,18 @@ class QuotesTests(unittest.TestCase):
             self.assertEqual(capture(1, row(), note)["coverage"]["priced"], 0)
         self.assertEqual(snapshot(page(1, row()) + b"All prices in JPY",
                                   "2026-01-01T12:00:00Z")["coverage"]["priced"], 0)
+
+    def test_site_terms_prevent_false_price_drops(self):
+        old = capture(1, row(price="¥2100"))
+        for note in ("满2000减100", "满 ￥２０００-１００", "10件以上", "仅限北京", "月供", "12期", "团购价"):
+            with self.subTest(note=note):
+                raw = f"<p>{note}</p>".encode() + page(2, row(price="¥2000"))
+                new = snapshot(raw, "2026-01-02T12:00:00Z")
+                item = compare(old, new)["items"][0]
+                self.assertEqual(item["status"], "incomparable_terms")
+                self.assertIsNone(item["delta"])
+        good = row(spec="16GB GDDR7 128bit")
+        self.assertEqual(capture(2, good)["coverage"]["priced"], 1)
 
     def test_terms_in_attributes_and_changed_condition(self):
         for html in (row().replace('class="t-price"', 'class="t-price" data-currency="JPY"'),

@@ -21,11 +21,24 @@ _UNSAFE = re.compile(
     re.I,
 )
 _UNCERTAIN = re.compile(r"传闻|或将|据称|据传|未确认|预计|疑似|[?？]|\b(?:may|might|rumou?rs?|reportedly)\b", re.I)
+# Preserve the printed unit, case and denominator. A Unicode word boundary
+# would reject "16 GB内存", while a bare "w" also matches "12 weeks".
+_ZH_UNIT = (
+    r"(?:(?:万亿|千亿|百亿|十亿|亿|千万|百万|十万|万)(?:美元|人民币|元|台|片|个)?"
+    r"|美元|人民币|元|个百分点|小时|分钟|毫秒|秒|周|倍|台|片|个)"
+)
+_EN_UNIT = (
+    r"(?:(?:[kmgtpe]i?)?b(?:ytes?|its?)?(?:ps|/s| per second)?|[kmgt]?pps"
+    r"|[kmgt]?hz|nm|[km]?w(?:atts?|h)?|ms|tops|weeks?|hours?|minutes?|seconds?"
+    r"|(?:thousand|million|billion|trillion)(?: (?:dollars?|USD|tokens?))?"
+    r"|percent(?:age points?)?|(?:[kmb] ?)?tokens?(?:/s)?|/[km] ?tokens?|USD)"
+    r"(?![a-z0-9_/])"
+)
 _DETAIL = re.compile(
     r"(?P<time>\d{4}-\d{2}-\d{2}(?:T\d\d:\d\d(?::\d\d)?(?:Z|[+-]\d\d:\d\d)?)?"
     r"|(?:\d{4}年)?\d{1,2}月(?:\d{1,2}日)?|\d{4}年|\d{1,2}:\d{2}(?::\d{2})?)"
     r"|(?<![a-z0-9.])[-+−$¥￥]?\d+(?:,\d{3})*(?:\.\d+)?"
-    r"(?: ?(?:%|％|万元|亿元|美元|元|万|亿|倍|台|片|个|[kmgt]?i?b(?:/s)?|[kmgt]?hz|nm|w|ms|tops))?",
+    rf"(?: *(?:%|％|{_ZH_UNIT}|{_EN_UNIT}))?",
     re.I,
 )
 _OBJECT = re.compile(
@@ -43,9 +56,14 @@ def _job(rows):
                          {"role": "user", "content": _dump(rows)}]}
 
 
+_TECHNICAL = re.compile(
+    r"\bprompt (?:caching|cache)\b|\b(?:avx(?:2|512)?|x86|simd|risc-v|arm) instructions\b|"
+    r"\bmetadata:(?=\s)", re.ASCII | re.I)
+
+
 def _unsafe(value):
-    return (any(not ch.isprintable() and ch != "　" for ch in value)
-            or _UNSAFE.search(unicodedata.normalize("NFKC", value)))
+    check = _TECHNICAL.sub(" ", unicodedata.normalize("NFKC", value))
+    return any(not ch.isprintable() and ch != "　" for ch in value) or _UNSAFE.search(check)
 
 
 def _row(key, title, excerpt, seen):
