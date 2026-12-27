@@ -44,6 +44,8 @@ The loopback feed server is documented in [`docs/serve.md`](docs/serve.md). It i
 
 [比价页和厂商料号复核](docs/display-cards.md)把待确认规格、跨日标价和同店冲突分开记录。盒装与散片可能共用处理器规格代码。厂商料号与电商 SKU 须分别核对。
 
+有前后两日成对的粉象公开快照时，按[展示报价跨日对照](docs/public-offers.md#跨日对照)核实每个规格的样本数、最低价和中位数变化。新增一行更低的报价不代表原店降价。
+
 [重复求助与真实故障](docs/forum.md) · [找采访章节和限制条件](docs/context.md) · [核对缺失正文](docs/recovery.md) · [从标题追回原段](docs/reread.md)
 
 1. 跑[离线回放](docs/first-run.md)，验证四个时间视图。历史补录单列，现场选题只取实际落库的窗口版本。

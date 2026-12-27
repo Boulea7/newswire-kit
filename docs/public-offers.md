@@ -14,3 +14,17 @@ python -m newswire.public_offers snapshots > report.json
 - categories 保存分类证据。comparison 按公开商品链接匹配，分类当前最低列与 data-price 必须相符。单规格价格不同标为 conflict。多规格仅提示与主规格相符或规格不确定，不跨规格计算差额。分类和详情更新时钟可能不同。
 
 按[引用说明](https://compare.fenxianglife.com/about/embed.html)和[数据说明](https://compare.fenxianglife.com/about/data.html)使用。AI 或个人少量引用时使用 attribution 中的“据粉象比价监测，截至某日”并附对应商品页链接，保留时效和口径。禁止批量数据商用。
+
+## 跨日对照
+
+准备上海当地相邻两日的快照，各放在独立目录。每个目录需要分类页和详情页的响应原件及对应回执。传入后一天日期。命令离线运行，输出文件不能已经存在。
+
+```sh
+python3 -B -m newswire.display_changes run/day1 run/day2 --day 2026-01-02 --out run/check.json
+```
+
+逐日重验文件摘要、回执、页面更新时间、主规格、最低价与分类平台。忽略表示平台数量的热度角标。规格合并、条件未明的角标、非当日报价、缺分类、索引冲突和跨日落盘保留在 audit 里，缺少一日的组合见 unmatched。
+
+按商品网址、分类网址、型号、规格和平台对照。每条保留原行号、店型和展示的分值。中位数可能有半分，因此 median_twice_fen 和 delta_median_twice_fen 要除以 200 才是元。more 和 fewer 按店型、分值和次数计算差集，同值的两家店保留两行。网页只展示部分报价时，total_for_variant 可能大于同平台可比行数。
+
+若先前的每个店型和价位在新样本中仍能找齐，但多出更低报价，标记 new_low_with_all_old_values_present。页面没有提供相同卖家的证据。不得从这些集合推断换店、原商家调价、优惠资格、库存或实付金额。样本变化、单日缺口和不变的价格都要保留。

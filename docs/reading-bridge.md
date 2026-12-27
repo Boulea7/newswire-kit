@@ -1,5 +1,7 @@
 # 从多张选题卡回到完整原稿
 
+视频编辑可把 verify 的产物交给 [briefcast-kit 的交稿命令](https://github.com/Boulea7/briefcast-kit/blob/main/docs/handoff.md)。让小模型优先返回段号，主编只接收精简的核稿材料。新闻稿需要逐句核对限制、数字单位、条件和时间，不能直接用摘录生成成交结论。
+
 [选题](desk-index.md)的 `focus/evidence.ndjson` 保存账本记录。它可能只有一段摘要，无法恢复分段。另存完整原稿后，用 `reading_bridge` 核对本机账本、稿件与时间，再生成[选段任务](paragraph-jobs.md)。仅供本地复核，Python 3.11 以上，不抓网页、不调用模型、不改数据库、不发布。
 
 ## 离线跑两篇
