@@ -104,7 +104,7 @@ def confirm_detail(entry, data):
         check([b for a, b in params if a == k] == [v], "detail specification or stock mismatch")
 
 
-def pages(folder, stop):
+def pages(folder, stop, *, pathway=False):
     """Bind original HTML to the local observation, receipt and server clocks."""
     check(folder.is_dir() and not folder.is_symlink(), "invalid receipt folder")
     raw = read(folder, "requests.json")
@@ -124,7 +124,8 @@ def pages(folder, stop):
         url = row["url"]
         if i == 0 and url == HOST+"/robots.txt" and row["http"] == 404:
             continue
-        check(url in (LIST, HOST+"/index/pathway") or re.fullmatch(re.escape(DETAIL)+r"[1-9]\d{0,11}", url),
+        check(url in (LIST, HOST+"/index/pathway") or re.fullmatch(re.escape(DETAIL)+r"[1-9]\d{0,11}", url)
+              or (pathway and re.fullmatch(re.escape(HOST)+r"/index/pathway/(cpu|memory|disk)Detail\?id=[1-9]\d{0,11}", url)),
               "unsupported entry URL")
         check(url not in results and row["http"] == 200 and row["mime"] == "text/html"
               and row["status"] == "ok", "duplicate or failed response")
