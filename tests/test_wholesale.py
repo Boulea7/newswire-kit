@@ -46,6 +46,174 @@ def assemble(data):
 
 
 class TestWholesale(unittest.TestCase):
+    def test_two_failures_replay_original_and_retried_transfer(self):
+        key = item("gpu")["id"]
+        data = api(watch=[key])
+        replies = [b"User-agent: *\nAllow: /\n", *(body(v) for v in data.values())]
+        for stop in (2, 6):
+            with self.subTest(stop=stop), TemporaryDirectory() as d, patch.object(w.time, "sleep"), \
+                    patch.object(w, "now", return_value=observed(data)):
+                lost, retried, saved = [Path(d) / p for p in ("lost","retried","saved")]
+                with patch.object(w, "request", side_effect=replies[:stop]+[TimeoutError()]), \
+                        self.assertRaises(TimeoutError):
+                    w.capture(lost, watch=[key])
+                with patch.object(w, "request", side_effect=replies[stop:-1]+[ConnectionResetError()]), \
+                        self.assertRaises(ConnectionResetError):
+                    w.capture(retried, watch=[key], resume=lost)
+                with patch.object(w, "request", side_effect=AssertionError("offline only")):
+                    w.recover_lists(retried, saved)
+                    replayed = w.replay(saved)
+                self.assertTrue(replayed["recovery"]["watch_incomplete"])
+                self.assertNotIn("points", replayed["items"][key])
+                self.assertEqual("resume" in replayed, stop < 6)
+                self.assertEqual((saved/"prior-failure.json").read_bytes(), (lost/"failure.json").read_bytes())
+                (saved/"prior-failure.json").write_bytes(b"{}")
+                with self.assertRaisesRegex(ValueError, "parent"):
+                    w.replay(saved)
+                (retried/"prior-failure.json").unlink()
+                with self.assertRaises(ValueError):
+                    w.recover_lists(retried, Path(d)/"missing")
+                self.assertFalse((Path(d)/"missing").exists())
+
+    def test_delayed_retry_cannot_cross_expiry_or_rewrite_first_failure(self):
+        data = api()
+        prefix = [b"User-agent: *\nAllow: /\n", body(data[w.META])]
+        with TemporaryDirectory() as d, patch.object(w.time, "sleep") as delay, patch.object(w, "now") as clock:
+            clock.return_value = observed(data)
+            source = Path(d) / "failed"
+            with patch.object(w, "request", side_effect=prefix + [TimeoutError()]), self.assertRaises(TimeoutError):
+                w.capture(source)
+            clock.return_value += timedelta(seconds=3599)
+            def late(_):
+                clock.return_value += timedelta(seconds=2)
+            delay.side_effect = late
+            with patch.object(w, "request") as net, self.assertRaisesRegex(ValueError, "expired retry"):
+                w.capture(Path(d)/"late", resume=source)
+            net.assert_not_called()
+            clock.return_value = observed(data) + timedelta(minutes=5)
+            delay.side_effect = None
+            dest = Path(d)/"saved"
+            with patch.object(w, "request", side_effect=[body(v) for v in list(data.values())[1:]]):
+                w.capture(dest, resume=source)
+            raw = (dest/"prior-failure.json").read_bytes()
+            proof = json.loads((dest/"receipt.json").read_bytes())
+            for prior in (dict(json.loads(raw), http=429), dict(json.loads(raw), kind="FetchError"),
+                          dict(json.loads(raw), at=clock.return_value.isoformat())):
+                changed = json.dumps(prior).encode()
+                (dest/"prior-failure.json").write_bytes(changed)
+                proof["resume"]["failure_sha256"] = w.sha256(changed).hexdigest()
+                packet = json.dumps(proof).encode()
+                (dest/"receipt.json").write_bytes(packet)
+                (dest/"receipt.sha256").write_text(w.sha256(packet).hexdigest()+"\n")
+                with self.assertRaises(ValueError):
+                    w.replay(dest)
+
+    def test_lists_survive_optional_detail_timeout(self):
+        keys = [item("gpu")["id"], item("cpu")["id"]]
+        data = api(watch=keys)
+        replies = {k: body(v) for k, v in data.items()}
+        replies[w.ROBOTS] = b"User-agent: *\nAllow: /\n"
+        def get(p, **kwargs):
+            if p == w.item_path(keys[-1]):
+                raise TimeoutError()
+            return replies[p]
+        with TemporaryDirectory() as d, patch.object(w.time, "sleep"), patch.object(w, "now") as clock:
+            old, saved = Path(d) / "one", Path(d) / "lists"
+            clock.return_value = observed(data)
+            with patch.object(w, "request", side_effect=get), self.assertRaises(TimeoutError):
+                w.capture(old, watch=keys)
+            clock.return_value += timedelta(minutes=10)
+            with patch.object(w, "request") as net, contextlib.redirect_stdout(io.StringIO()):
+                w.main(["recover-lists", str(old), str(saved)])
+                net.assert_not_called()
+            report = w.replay(saved)
+            self.assertTrue(report["recovery"]["watch_incomplete"])
+            self.assertEqual(report["recovery"]["missing_detail"], keys[-1])
+            self.assertEqual(report["items"][keys[0]]["points"][-1][1], 120)
+            self.assertNotIn("points", report["items"][keys[-1]])
+            self.assertEqual(len(report["items"]), 4)
+            with self.assertRaises(ValueError):
+                w.replay(saved, clock.return_value)
+            with self.assertRaises(FileExistsError):
+                w.recover_lists(old, saved)
+            (saved / "interruption.json").write_bytes(b"{}")
+            with self.assertRaises(ValueError):
+                w.replay(saved)
+
+    def test_recovery_cannot_complete_an_interrupted_category_or_access_denial(self):
+        data = api()
+        p = [w.ROBOTS, *data]
+        replies = {k: body(v) for k, v in data.items()}
+        replies[w.ROBOTS] = b"User-agent: *\nAllow: /\n"
+        with TemporaryDirectory() as d, patch.object(w.time, "sleep"), \
+                patch.object(w, "now", return_value=observed(data)):
+            for i, err in enumerate([TimeoutError(), w.fetch.FetchError("HTTP 429", 429, "60")]):
+                folder = Path(d) / str(i)
+                with patch.object(w, "request", side_effect=[replies[k] for k in p[:-1]] + [err]), \
+                        self.assertRaises(type(err)):
+                    w.capture(folder)
+                with self.assertRaises(ValueError):
+                    w.recover_lists(folder, folder / "out")
+                self.assertFalse((folder / "out").exists())
+
+    def test_resume_after_timeout_keeps_response_times(self):
+        data = api()
+        original = observed(data)
+        paths = [w.ROBOTS, *data]
+        replies = {k: body(v) for k, v in data.items()}
+        replies[w.ROBOTS] = b"User-agent: *\nAllow: /\n"
+        with TemporaryDirectory() as d, patch.object(w.time, "sleep"), patch.object(w, "now") as clock:
+            clock.return_value = original
+            partial, dest = Path(d) / "lost", Path(d) / "complete"
+            with patch.object(w, "request", side_effect=[replies[x] for x in paths[:4]] + [TimeoutError()]):
+                with self.assertRaises(TimeoutError):
+                    w.capture(partial)
+            before = {p.name: p.read_bytes() for p in partial.iterdir()}
+            clock.return_value = original + timedelta(minutes=13)
+            with patch.object(w, "request", side_effect=lambda p, **kw: replies[p]) as send:
+                w.capture(dest, resume=partial)
+                self.assertEqual([c.args[0] for c in send.call_args_list], paths[4:])
+                self.assertTrue(all(c.kwargs == {"seconds": 45} for c in send.call_args_list))
+            self.assertEqual(before, {p.name: p.read_bytes() for p in partial.iterdir()})
+            self.assertEqual(w.replay(dest)["date"], data[w.META]["date"])
+            with self.assertRaises(ValueError):
+                w.replay(dest, original + timedelta(minutes=12))
+            rec = json.loads((dest / "receipt.json").read_text())
+            self.assertEqual(rec["resume"]["reused"], 4)
+            self.assertEqual(rec["requests"][:4], json.loads(before["failure.json"])["requests"][:4])
+            with patch.object(w, "request", side_effect=TimeoutError()):
+                with self.assertRaises(TimeoutError):
+                    w.capture(Path(d) / "second", resume=partial)
+            with self.assertRaises(ValueError):
+                w.interrupted(Path(d) / "second", clock.return_value)
+
+    def test_no_resume_on_http_failure_tamper_or_stale_batch(self):
+        data = api()
+        stamp = observed(data)
+        with TemporaryDirectory() as d, patch.object(w.time, "sleep"), patch.object(w, "now", return_value=stamp):
+            loc = Path(d) / "bad"
+            data_bytes = [b"User-agent: *\nAllow: /\n", body(data[w.META]), TimeoutError()]
+            with patch.object(w, "request", side_effect=data_bytes), self.assertRaises(TimeoutError):
+                w.capture(loc)
+            fail = loc / "failure.json"
+            record = json.loads(fail.read_bytes())
+            for change in [dict(http=429), dict(retry_after=300), dict(kind="FetchError"),
+                           dict(kind="ValueError"), dict(at=(stamp + timedelta(seconds=10)).isoformat())]:
+                fail.write_text(json.dumps(dict(record, **change)))
+                with self.assertRaises(ValueError):
+                    w.interrupted(loc, stamp)
+            fail.write_text(json.dumps(record))
+            with self.assertRaises(ValueError):
+                w.interrupted(loc, stamp + timedelta(minutes=61))
+            with patch.object(w, "request") as attempted, self.assertRaises(ValueError):
+                record["requests"][-1]["url"] = w.ORIGIN + "/unexpected"
+                fail.write_text(json.dumps(record))
+                w.capture(Path(d) / "changed", resume=loc)
+            attempted.assert_not_called()
+            (loc / "01.raw").write_bytes(b"{}")
+            with self.assertRaises(ValueError):
+                w.interrupted(loc, stamp)
+
     def test_review_and_zero(self):
         data = api(gpu=[item("gpu", 1, brand="二手充新显卡"), item("gpu", 2, name="二手冲新"),
                        item("gpu", 3, price=0, ask="电讯"), item("gpu", 4, price=0),

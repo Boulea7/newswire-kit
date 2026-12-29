@@ -1,4 +1,5 @@
 """Match a saved IT Home article to a witnessed feed title. No network or JavaScript."""
+from array import array
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from html.parser import HTMLParser
@@ -22,6 +23,11 @@ _PHRASE = re.compile(
     r"(?:处理器|向量|机器)指令集|指令序列(?=[（(](?:Ruby|字节码|译码))")
 _TIMES = {"article:modified_time", "og:updated_time", "last-modified", "datemodified"}
 _MONITOR = {"h1", "span", "p", "li", "h2", "h3", "blockquote", "figcaption"}
+_CALENDAR = re.compile(
+    r'<iframe src="https://img\.ithome\.com/app/calendar/event_card\.html\?id=[1-9][0-9]{0,9}" frameborder="no">')
+_PLAYER = re.compile(
+    r'<iframe src="https://player\.bilibili\.com/player\.html\?bvid=BV[0-9A-Za-z]{10}&amp;autoplay=0&amp;page=1" '
+    r'class="ithome_video bilibili" frameborder="no" width="100%" allowfullscreen="true">')
 
 
 def _collapse(value):
@@ -58,6 +64,42 @@ class _Page(HTMLParser):
         self.inner = None
         self.expected = None
         self.commerce = 0
+        self.media = []
+        self.wrapper = None
+        self.document = None
+
+    def feed(self, document):
+        if self.document is not None:
+            raise ValueError("expected one complete document")
+        self.document = document
+        self.lines = array("I", [0])
+        self.lines.extend(m.end() for m in re.finditer("\n", document))
+        super().feed(document)
+
+    def isolated_frame(self):
+        """Accept only a literal empty embed occupying one whole paragraph."""
+        if self.target != "p" or self.inner or self.depth != 1 or not self.wrapper:
+            return False
+        # parse() feeds one complete document. Check lexical adjacency as well
+        # as tag names so comments, fallback copy and extra children stay held.
+        end, attrs = self.wrapper
+        line, col = self.getpos()
+        if end != (line, col):
+            return False
+        opening = self.get_starttag_text()
+        if not self.document.startswith(opening + "</iframe></p>", self.lines[line - 1] + col):
+            return False
+        if attrs.get("style") != "text-align: center;" or not re.fullmatch("[0-9a-f]{4}", attrs.get("data-vmark") or ""):
+            return False
+        if set(attrs) == {"style","data-vmark"} and _PLAYER.fullmatch(opening):
+            self.media.append("player")
+        elif (set(attrs) == {"style","data-vmark","class"}
+              and attrs["class"] == "j_iframe_show ithome-content-placeholder"
+              and _CALENDAR.fullmatch(opening)):
+            self.media.append("calendar")
+        else:
+            return False
+        return True
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -68,7 +110,7 @@ class _Page(HTMLParser):
                 raise ValueError("ambiguous markup")
             return
         if tag in _FORBIDDEN:
-            if self.depth or self.target:
+            if (self.depth or self.target) and not (tag == "iframe" and self.isolated_frame()):
                 raise ValueError("active article content")
             if tag not in article._VOID:
                 self.block = tag
@@ -105,6 +147,10 @@ class _Page(HTMLParser):
                 raise ValueError("nested article block")
             self.target = tag
             self.data = []
+            self.wrapper = None
+            if tag == "p" and self.depth == 1 and "\n" not in self.get_starttag_text():
+                line, col = self.getpos()
+                self.wrapper = (line, col + len(self.get_starttag_text())), a
             self.expected = "广告声明" if ad else ("感谢" if credit else None)
         elif self.target and tag == "br":
             self.data.append(" ")
@@ -188,7 +234,10 @@ def parse(body, row):
         rows.append(dict(n=i, text=text, normalized=text != value, sha256=sha256(value.encode()).hexdigest()))
     if sum(len(r["text"]) for r in rows) < 40:
         raise ValueError("no substantive text")
-    return dict(raw_sha256=sha256(body).hexdigest(), extraction_sha256=ledger.fingerprint(raw),
+    result = dict(raw_sha256=sha256(body).hexdigest(), extraction_sha256=ledger.fingerprint(raw),
                 printed=when.isoformat(), paragraphs=rows, omitted=len(raw)-len(rows),
                 kind="article_extract", commerce_omitted=page.commerce,
                 normalized=sum(r["normalized"] for r in rows))
+    if page.media:
+        result["embeds_omitted"] = page.media
+    return result

@@ -38,13 +38,14 @@ def now():
     return datetime.now(timezone.utc)
 
 
-def request(path):
+def request(path, *, seconds=15):
     # A fixed target only. No generic query allowlist change, user URLs or redirects.
     check(path in (META, ROBOTS) or re.fullmatch(
         r"/api\.php\?action=list&cat=(gpu|cpu|ram|ssd)&size=200&page=([1-9]|10)", path)
         or (path.startswith("/api.php?action=item&id=")
             and PRODUCT.fullmatch(path.removeprefix("/api.php?action=item&id="))), "unexpected endpoint")
-    budget = fetch._Budget(15)
+    check(type(seconds) is int and 5 <= seconds <= 45, "expected a 5 to 45 second request budget")
+    budget = fetch._Budget(seconds)
     conn = fetch._Connection(HOST, 443, timeout=budget.remaining(), context=ssl.create_default_context())
     conn.budget = budget
     conn.proxy = fetch._proxy(HOST, frozenset({HOST}))
@@ -276,6 +277,38 @@ def read_raw(path, limit=LIMIT):
     return path.read_bytes()
 
 
+def _interruption(failure, *, allow_resume=False):
+    check(isinstance(failure, dict) and failure.get("kind") in
+          ("TimeoutError", "RemoteDisconnected", "ConnectionResetError", "IncompleteRead")
+          and not ({"http", "retry_after"} & failure.keys())
+          and (allow_resume or "resume" not in failure), "not a resumable transfer")
+    rows = failure.get("requests")
+    check(isinstance(rows, list) and 3 <= len(rows) <= 54 and isinstance(rows[-1], dict)
+          and set(rows[-1]) == {"url", "started_at"}, "invalid interruption")
+    attempt = parse_time(rows[-1]["started_at"])
+    check(parse_time(rows[-2]["observed_at"]) <= attempt <= parse_time(failure["at"]),
+          "interruption clock mismatch")
+    return rows
+
+
+def _parent(folder, resume, rows):
+    """Recheck the original failure, even when a retry itself stopped at the first request."""
+    original = read_raw(folder / "prior-failure.json", 64000)
+    check(sha256(original).hexdigest() == resume["failure_sha256"], "missing or changed parent")
+    failure = files.decode(original)
+    history = _interruption(failure)
+    n = resume["reused"]
+    check(type(n) is int and 2 <= n < len(rows) and n == len(history)-1
+          and rows[:n] == history[:-1] and rows[n]["url"] == resume["next_url"] == history[-1]["url"]
+          and failure["at"] == resume["failed_at"], "inconsistent parent and retry")
+    restart = parse_time(rows[n]["started_at"])
+    check(parse_time(failure["at"]) <= restart
+          and 0 <= (restart - parse_time(rows[0]["started_at"])).total_seconds() <= 3600
+          and restart.astimezone(CN).date() == parse_time(rows[1]["observed_at"]).astimezone(CN).date(),
+          "expired retry")
+    return original
+
+
 def replay(folder, until=None):
     body = read_raw(folder / "receipt.json", 64_000)
     checksum = read_raw(folder / "receipt.sha256", 65).decode("ascii").strip()
@@ -297,18 +330,150 @@ def replay(folder, until=None):
         entries[key] = raw, end
         prior = end
     check(list(entries)[:2] == [ROBOTS, META], "missing source metadata")
+    _, sizes = batch(decode(entries[META][0]), entries[META][1])
+    expected = [ROBOTS, META, *(p for _, _, p in pages(sizes))]
+    check(list(entries)[:len(expected)] == expected, "incomplete or misordered lists")
     packet = assemble(entries, available)
     packet["receipt_sha256"] = checksum
     packet["mode"] = "replay"
+    if "recovery" in log:
+        record = log["recovery"]
+        raw = read_raw(folder / "interruption.json", 64000)
+        failure = files.decode(raw)
+        attempted = _interruption(failure, allow_resume=True)
+        key = record["missing_detail"]
+        check(key in packet["items"] and not packet["items"][key]["exclude"] and item_path(key) not in entries
+              and len(expected) <= len(entries) < len(expected) + 12
+              and parse_time(failure["at"]).astimezone(CN).date().isoformat() == packet["date"],
+              "invalid missing watch")
+        if "resume" in failure:
+            _parent(folder, failure["resume"], attempted)
+        check(sha256(raw).hexdigest() == record["failure_sha256"] and
+              failure["requests"][:-1] == log["requests"] and failure["at"] == record["interrupted_at"]
+              and failure["requests"][-1]["url"] == ORIGIN + item_path(record["missing_detail"])
+              and (failure.get("resume") == log.get("resume") or
+                   ("resume" not in log and "resume" in failure and failure["resume"]["reused"] == len(entries)))
+              and record["watch_incomplete"] is True,
+              "history interruption evidence changed")
+        check(record.get("kind") == "lists_after_interrupted_detail" and
+              "status" not in record and record["retained"] == len(entries) and
+              parse_time(record["interrupted_at"]) <= available and
+              re.fullmatch("[a-f0-9]{64}", record["failure_sha256"]), "invalid recovery provenance")
+        packet["recovery"] = record
+    if "resume" in log:
+        resume = log["resume"]
+        _parent(folder, resume, log["requests"])
+        packet["resume"] = resume
     return packet
 
 
-def capture(folder, watch=(), previous=None):
+def recover_lists(source, folder):
+    """No HTTP. Keep complete lists when an optional history request timed out."""
+    check(source.is_dir() and not source.is_symlink() and not (source / "receipt.json").exists(),
+          "provide a failed capture")
+    evidence = read_raw(source / "failure.json", 64000)
+    error = files.decode(evidence)
+    rows = _interruption(error, allow_resume=True)
+    check(len(rows) >= 7 and not (source / f"{len(rows)-1:02d}.raw").exists(), "unexpected partial response")
+    parent = _parent(source, error["resume"], rows) if "resume" in error else None
+    failed = parse_time(error["at"])
+    unfinished = rows[-1]
+    stop = parse_time(unfinished["started_at"])
+    check(stop <= failed <= now(), "clock outside capture")
+    key = unfinished["url"].removeprefix(ORIGIN + "/api.php?action=item&id=")
+    check(unfinished["url"] == ORIGIN + item_path(key), "not a detail request")
+    records = rows[:-1]
+    entries = {}
+    prior = None
+    for i, row_info in enumerate(records):
+        path = row_info["url"].removeprefix(ORIGIN)
+        start, end = parse_time(row_info["started_at"]), parse_time(row_info["observed_at"])
+        check(row_info["url"] == ORIGIN + path and row_info["status"] == 200 and path not in entries
+              and (not prior or prior <= start) and start <= end <= stop, "invalid request receipt")
+        raw = read_raw(source / f"{i:02d}.raw")
+        check(sha256(raw).hexdigest() == row_info["sha256"], "response mismatch")
+        entries[path] = raw, end
+        prior = end
+    check(list(entries)[:2] == [ROBOTS, META], "missing metadata")
+    _, sizes = batch(decode(entries[META][0]), entries[META][1])
+    expected = [ROBOTS, META, *(p for _, _, p in pages(sizes))]
+    check(list(entries)[:len(expected)] == expected, "missing or misordered pages")
+    packet = assemble(entries, failed)
+    check(key in packet["items"] and not packet["items"][key]["exclude"] and item_path(key) not in entries
+          and len(entries) < len(expected) + 12 and not packet["lag_days"],
+          "unexpected detail or stale capture")
+    recovery = dict(kind="lists_after_interrupted_detail", interrupted_at=error["at"],
+                    retained=len(records), failure_sha256=sha256(evidence).hexdigest(),
+                    missing_detail=key, watch_incomplete=True)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=False)
+    for i, (raw, _) in enumerate(entries.values()):
+        with (folder / f"{i:02d}.raw").open("xb") as stream:
+            stream.write(raw)
+    with (folder / "interruption.json").open("xb") as stream:
+        stream.write(evidence)
+    if parent is not None:
+        with (folder / "prior-failure.json").open("xb") as stream:
+            stream.write(parent)
+    receipt = dict(source=ORIGIN, status="complete", requests=records,
+                   recovery=recovery, available_at=now().isoformat())
+    if "resume" in error and error["resume"]["reused"] < len(records):
+        receipt["resume"] = error["resume"]
+    files.save(folder / "receipt.json", receipt)
+    digest = sha256((folder / "receipt.json").read_bytes()).hexdigest()
+    files.write_text(folder / "receipt.sha256", digest + "\n")
+    packet = replay(folder)
+    result = brief(packet)
+    files.save(folder / "snapshot.json", packet)
+    files.save(folder / "summary.json", result)
+    return result
+
+
+def interrupted(folder, instant):
+    """Recover a same-day prefix only after an incomplete network read."""
+    check(folder.is_dir() and not folder.is_symlink() and not (folder / "receipt.json").exists(),
+          "not an interrupted capture")
+    raw = read_raw(folder / "failure.json", 64000)
+    report = files.decode(raw)
+    rows = _interruption(report)
+    failed = parse_time(report["at"])
+    check(0 <= (instant - failed).total_seconds() <= 3600, "expired transfer")
+    prior = None
+    cached = []
+    for n, rec in enumerate(rows):
+        start = parse_time(rec["started_at"])
+        check((prior is None or prior <= start) and start <= failed, "unexpected request order")
+        check(rec["url"].startswith(ORIGIN + "/"), "wrong source")
+        if n == len(rows) - 1:
+            check(set(rec) == {"url", "started_at"} and not (folder / f"{n:02d}.raw").exists(),
+                  "not interrupted during a request")
+            break
+        end = parse_time(rec["observed_at"])
+        check(rec["status"] == 200 and start <= end <= failed and
+              0 <= (instant - start).total_seconds() <= 3600, "expired or invalid response")
+        body = read_raw(folder / f"{n:02d}.raw")
+        check(sha256(body).hexdigest() == rec["sha256"], "prefix changed")
+        cached.append((rec, body, end))
+        prior = end
+    check([r[0]["url"] for r in cached[:2]] == [ORIGIN + ROBOTS, ORIGIN + META], "unexpected prefix")
+    meta = decode(cached[1][1])
+    updated, _ = batch(meta, cached[1][2])
+    check(updated.date() == instant.astimezone(CN).date(), "cannot carry quotes across dates")
+    return cached, dict(failure_sha256=sha256(raw).hexdigest(), failed_at=report["at"],
+                        reused=len(cached), next_url=rows[-1]["url"])
+
+
+def capture(folder, watch=(), previous=None, *, resume=None):
     """Keep a new immutable-by-convention directory, even for partial or rejected attempts."""
     check(len(watch) <= 12 and len(set(watch)) == len(watch), "choose up to 12 unique IDs")
     for key in watch:
         item_path(key)
+    history, migration = interrupted(resume, now()) if resume else ([], None)
     folder.mkdir(mode=0o700, parents=True, exist_ok=False)
+    if migration:
+        original = read_raw(resume / "failure.json", 64000)
+        check(sha256(original).hexdigest() == migration["failure_sha256"], "failure changed during resume")
+        with (folder / "prior-failure.json").open("xb") as stream:
+            stream.write(original)
     rules = RobotFileParser()
     entries, records = {}, []
 
@@ -316,6 +481,17 @@ def capture(folder, watch=(), previous=None):
         url = ORIGIN + path
         if path != ROBOTS:
             check(rules.can_fetch("newswire-kit/1.0", url), "robots_disallow")
+        if len(records) < len(history):
+            rec, raw, seen = history[len(records)]
+            check(rec["url"] == url, "different request order")
+            with (folder / f"{len(entries):02d}.raw").open("xb") as stream:
+                stream.write(raw)
+            records.append(rec)
+            entries[path] = raw, seen
+            return raw
+        if migration and len(records) == len(history):
+            check(migration["next_url"] == url, "different interrupted request")
+        if path != ROBOTS:
             delay = max(2, rules.crawl_delay("newswire-kit") or 0)
             rate = rules.request_rate("newswire-kit")
             if rate:
@@ -324,8 +500,10 @@ def capture(folder, watch=(), previous=None):
             check(delay <= 60, "robots policy requires longer delay")
             time.sleep(delay)
         r = dict(url=url, started_at=now().isoformat())
+        if migration and len(records) == len(history):
+            _parent(folder, migration, [*records, r])
         records.append(r)
-        raw = request(path)
+        raw = request(path, seconds=45) if migration else request(path)
         seen = now()
         r.update(observed_at=seen.isoformat(), status=200, sha256=sha256(raw).hexdigest())
         with (folder / f"{len(entries):02d}.raw").open("xb") as stream:
@@ -335,6 +513,9 @@ def capture(folder, watch=(), previous=None):
 
     def finish(status):
         log = dict(source=ORIGIN, status=status, requests=records, available_at=now().isoformat())
+        if migration:
+            check(len(records) > len(history), "incomplete resume or changed watch list")
+            log["resume"] = migration
         files.save(folder / "receipt.json", log)
         digest = sha256((folder / "receipt.json").read_bytes()).hexdigest()
         files.write_text(folder / "receipt.sha256", digest + "\n")
@@ -377,6 +558,8 @@ def capture(folder, watch=(), previous=None):
         return summary
     except (Exception, KeyboardInterrupt) as exc:
         error = dict(kind=type(exc).__name__, at=now().isoformat(), requests=records)
+        if migration:
+            error["resume"] = migration
         if isinstance(exc, fetch.FetchError):
             error.update(http=exc.status, retry_after=exc.retry_after)
         if isinstance(exc, (ValueError, KeyError, fetch.FetchError)):
@@ -390,18 +573,25 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="mode", required=True)
     live = sub.add_parser("capture", help="One paced, anonymous API snapshot into a fresh directory")
     live.add_argument("--watch", action="append", default=[], metavar="ID", help="Up to 12 list IDs")
+    live.add_argument("--resume", type=Path, help="Re-use one interrupted same-day transfer, within 1 hour")
     offline = sub.add_parser("replay", help="Verify and rebuild a local snapshot with no network requests")
     offline.add_argument("--until", help="Exclusive local receipt cutoff with timezone")
     offline.add_argument("--full", action="store_true", help="Include all IDs and exact comparisons")
+    recover = sub.add_parser("recover-lists", help="Recover full lists after an optional detail timeout. Offline.")
+    recover.add_argument("source", type=Path)
+    recover.add_argument("folder", type=Path)
     for cmd in (live, offline):
         cmd.add_argument("folder", type=Path)
         cmd.add_argument("--previous", type=Path, help="Previously completed snapshot directory")
     args = parser.parse_args(argv)
     try:
+        if args.mode == "recover-lists":
+            print(compact(recover_lists(args.source, args.folder)))
+            return
         until = parse_time(args.until) if getattr(args, "until", None) else None
         previous = replay(args.previous, until) if args.previous else None
         if args.mode == "capture":
-            result = capture(args.folder, args.watch, previous)
+            result = capture(args.folder, args.watch, previous, resume=args.resume)
         else:
             snapshot = replay(args.folder, until)
             result = snapshot if args.full else brief(snapshot, previous)

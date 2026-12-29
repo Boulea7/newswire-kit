@@ -186,7 +186,7 @@ class Shelf:
                           available=[n for n,s in visible], paragraphs=[[n,s] for n,s in visible if n in wanted])
             if parts:
                 record["body_receipt"] = {k:parts[k] for k in ("observed_at","available_at",
-                                         "extraction_sha256","omitted","commerce_omitted","review_only","normalized") if k in parts}
+                                         "extraction_sha256","omitted","commerce_omitted","embeds_omitted","review_only","normalized") if k in parts}
                 record["body_receipt"]["filtered"] = len(parts["paragraphs"])-len(visible)
             elif row["text"].strip() and not visible and row["text"].strip()!=row["title"].strip():
                 record["body_kind"] = "feed_hidden"

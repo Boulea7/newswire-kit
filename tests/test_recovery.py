@@ -39,6 +39,39 @@ def evidence(raw, src, *, when=SEEN, status="ok"):
 
 
 class Parser(unittest.TestCase):
+    calendar = ('<p class="j_iframe_show ithome-content-placeholder" data-vmark="9fa3" style="text-align: center;">'
+                '<iframe src="https://img.ithome.com/app/calendar/event_card.html?id=43" frameborder="no"></iframe></p>')
+    player = ('<p style="text-align: center;" data-vmark="a055"><iframe '
+              'src="https://player.bilibili.com/player.html?bvid=BV0000000000&amp;autoplay=0&amp;page=1" '
+              'class="ithome_video bilibili" frameborder="no" width="100%" allowfullscreen="true"></iframe></p>')
+
+    def test_skip_only_isolated_empty_cards(self):
+        raw = page('\n' + self.calendar + self.player + '\n<p>下一段保留。</p>')
+        with patch("socket.socket", side_effect=AssertionError("offline")):
+            item = ithome.parse(raw, row())
+        self.assertEqual(item["embeds_omitted"], ["calendar", "player"])
+        self.assertEqual([v["text"] for v in item["paragraphs"]], [CONTENT, "下一段保留。"])
+        self.assertEqual(item["raw_sha256"], sha256(raw).hexdigest())
+        self.assertNotIn("BV0000000000", str(item))
+        self.assertNotIn("embeds_omitted", ithome.parse(page(), row()))
+
+    def test_embeds_require_exact_shape(self):
+        for elem in (self.calendar, self.player):
+            bad = [elem.replace("https://", "https://example.org/"), elem.replace("<iframe", "<iframe hidden"),
+                   elem.replace("></iframe>", ">说明</iframe>"), elem.replace("></iframe>", "/>"),
+                   elem.replace("<iframe", "提示<iframe"), elem.replace("<iframe", "<!--x--><iframe"),
+                   elem.replace("</p>", "<b>其他内容</b></p>"), elem.replace("src=", 'srcdoc="x" src='),
+                   elem.replace('style=', 'title="hello" style='), elem.replace("frameborder", "onload"),
+                   elem.replace("frameborder", 'frameborder="no" frameborder'),
+                   elem.replace('frameborder="no"', 'frameborder="no" src="//example.org"'),
+                   elem.replace('src="', 'src="data:'), "<div>" + elem + "</div>"]
+            for value in bad:
+                with self.subTest(value=value[:40]), self.assertRaises(ValueError):
+                    ithome.parse(page(value), row())
+        for value in [self.calendar.replace('43"', '43&amp;to=x"'),self.player.replace("autoplay=0", "autoplay=1")]:
+            with self.assertRaises(ValueError):
+                ithome.parse(page(value), row())
+
     def test_extract(self):
         raw = page('<div class="tougao-user">感谢IT之家网友 <a>匿名</a> 的线索投递！</div>'
                    '<blockquote><h3>样品</h3><p>功耗＜12W</p><p>数量＞3500 颗</p></blockquote>'

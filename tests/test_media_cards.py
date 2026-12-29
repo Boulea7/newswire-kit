@@ -39,6 +39,15 @@ def parse(markup, when=SEEN):
 
 
 class Card(unittest.TestCase):
+    def test_separate_calendar_does_not_get_counted_as_offer(self):
+        event = ('<p class="j_iframe_show ithome-content-placeholder" data-vmark="6f3b" style="text-align: center;">'
+                 '<iframe src="https://img.ithome.com/app/calendar/event_card.html?id=123" frameborder="no"></iframe></p>')
+        offer, = parse(event + "\n" + card() + event)
+        self.assertEqual(offer["reported_fen"], 14950)
+        self.assertIsNone(offer["delivered_total_fen"])
+        with self.assertRaises(ValueError):
+            parse(event.replace('frameborder="no"', 'hidden') + card())
+
     def test_preserve_card_and_never_infer_payment(self):
         a,b,c=parse(card()+card("测试游戏本","10009 元","16+1T RTX 5060")+card("测试小主机","999 元","不含硬盘"))
         self.assertEqual((a["reported_fen"],b["reported_fen"],c["reported_fen"]),(14950,1000900,99900))
