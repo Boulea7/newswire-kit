@@ -38,7 +38,7 @@ The loopback feed server is documented in [`docs/serve.md`](docs/serve.md). It i
 
 > 先读 AGENTS.md，做一期指定栏目日报。确认截稿时刻、已批准的来源、观察库与回执。对一周资料按天分栏，先看主索引。让无工具小模型逐页初筛剩余标题，记录漏页。终审按编号展开关键证据，区分当日变化与后续补充。每条列最早来源、可核对的数字、适用条件和待证问题。交回本地日报、漏项清单、成本和可复算命令。演练和历史回放不能充作当天的实测。
 
-[硬件行业与访谈](docs/industry-feeds.md) · [硬件订阅与增量回读](docs/hardware-rss.md) · [资讯站正文核时和数字核查](docs/wire-pages.md) · [同款批发价](docs/wholesale-compare.md) · [本机核价](docs/retail-checkout.md) · [小模型初筛](docs/sweep-worker.md) · [复查漏选](docs/revisit.md) · [RSS、JSON 与 SSE](docs/serve.md)
+[硬件行业与访谈](docs/industry-feeds.md) · [硬件订阅与增量回读](docs/hardware-rss.md) · [资讯站正文核时和数字核查](docs/wire-pages.md) · [同款批发价](docs/wholesale-compare.md) · [离线还原报价曲线](docs/wholesale-chart.md) · [本机核价](docs/retail-checkout.md) · [小模型初筛](docs/sweep-worker.md) · [复查漏选](docs/revisit.md) · [RSS、JSON 与 SSE](docs/serve.md)
 
 对照价格时，先分开[经销商单价和含税单价](docs/dealer-table.md)、[显卡官网参考价](docs/brand-store.md)和[公开促销线索](docs/deal-leads.md)。一张表的多列只算一个来源。用[厂商入口和型号核价](docs/supply-capture.md)查明店铺链接出处，再核对板块日期、型号报价日和在架记录更新日。按[两轮核价清单](docs/price-rounds.md)优先复查疑似涨价和缺项，排队结果不能当报价。用[同店跨日核对](docs/retail-pairs.md)保留缺测，未查齐的清单只报已核实的单店变化。
 
