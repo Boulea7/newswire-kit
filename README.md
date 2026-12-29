@@ -42,6 +42,8 @@ The loopback feed server is documented in [`docs/serve.md`](docs/serve.md). It i
 
 对照价格时，先分开[经销商单价和含税单价](docs/dealer-table.md)、[显卡官网参考价](docs/brand-store.md)和[公开促销线索](docs/deal-leads.md)。一张表的多列只算一个来源。
 
+[显卡挂牌与二手均价](docs/market-quotes.md)保留显存容量、统计窗口和实际存档时刻，缺报不补值。用精简输出挑出需要回店核实的型号。
+
 [CPU、内存、硬盘通路表](docs/pathway.md)逐栏保留更新时间，分别比对价格和库存。散片与原盒分开核实。
 
 [常规栏目巡查](docs/channel-news.md)用少量正文预算追踪供货、改版和售后。给盲评编辑导出截稿前封存的材料，事后追查另存。
