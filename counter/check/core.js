@@ -7,7 +7,8 @@ function manualCheck(catalog, review) {
     const practice = training(items[0]);
     if (items.some(row => training(row) !== practice))
       throw new Error("请将虚构练习与自己的商品分为两个文件");
-    return {items,practice,records:[],latest:new Map(),dirty:false,size:0};
+    return {items,practice,records:[],latest:new Map(),dirty:false,size:0,
+      gaps:[],gapsDirty:false,gapSize:0};
   }
 
   function filter(state, platform, model, pending) {
@@ -52,7 +53,58 @@ function manualCheck(catalog, review) {
     return {name:(state.practice ? "practice-" : "")+"witnesses.ndjson",
       text:review.encode(state.records)};
   }
-  return {batch,filter,read,append,output};
+  const common = {login_required:"需要登录",needs_verification:"需要验证",blocked:"访问受限",
+    rate_limited:"请求过于频繁",network_error:"网络异常"};
+  const reasons = {...common,out_of_stock:"无货",sku_mismatch:"规格不符",
+    price_hidden:"价格不可见",not_found:"找不到商品"};
+
+  function addGap(state, product, reason, scope = "item", ms = Date.now()) {
+    if (!state.items.includes(product)) throw new Error("商品不属于当前清单");
+    if (scope !== "item" && scope !== "channel") throw new Error("请选择记录范围");
+    if (typeof reason !== "string" || !Object.hasOwn(scope === "channel" ? common : reasons,reason))
+      throw new Error("请选择适用于当前范围的原因");
+    const gap = {v:2,practice:state.practice,watch:scope === "item" ? product.watch : null,platform:product.platform,
+      channel:product.channel,observed_at:new Date(ms).toISOString(),reason,
+      product_sha256:scope === "item" ? "0".repeat(64) : null};
+    // Reserve the digest length before export. All encoded fields are ASCII.
+    const size = state.gapSize + review.encode([gap]).length;
+    if (size > catalog.limit) throw new Error("缺口文件将超过 8 MiB，请先导出后另开一批");
+    state.gaps.push(gap);
+    state.gapSize = size;
+    state.gapsDirty = true;
+    return gap;
+  }
+
+  function undoGap(state, gap) {
+    const index = state.gaps.indexOf(gap);
+    if (index < 0) throw new Error("缺口不属于当前批次");
+    state.gaps.splice(index,1);
+    state.gapSize -= review.encode([gap]).length;
+    state.gapsDirty = state.gaps.length > 0;
+  }
+
+  async function gapOutput(state) {
+    if (!state.gaps.length) throw new Error("尚无缺口记录");
+    const rows = state.gaps.slice(), products = new Map(state.items.map(item => [item.watch,item]));
+    const digests = new Map();
+    const encoder = new TextEncoder();
+    const out = [];
+    for (const event of rows) {
+      if (event.watch !== null && !digests.has(event.watch)) {
+        const product = products.get(event.watch);
+        const payload = JSON.stringify(product,Object.keys(product).sort());
+        if (!globalThis.crypto?.subtle) throw new Error("须在本机安全上下文打开核价页");
+        const bytes = await crypto.subtle.digest("SHA-256",encoder.encode(payload));
+        digests.set(event.watch,Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join(""));
+      }
+      out.push({...event,product_sha256:event.watch === null ? null : digests.get(event.watch)});
+    }
+    if (rows.length !== state.gaps.length || rows.some((r,i)=>state.gaps[i] !== r))
+      throw new Error("导出过程中缺口已变动，请重新导出");
+    return {name:(state.practice ? "practice-" : "")+"gaps.ndjson",text:review.encode(out)};
+  }
+
+  return {batch,filter,read,append,output,common,reasons,addGap,undoGap,gapOutput};
 }
 
 if (typeof module !== "undefined")

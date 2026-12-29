@@ -7,7 +7,7 @@ from datetime import timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import files, witness
+from . import files, price_gaps, witness
 from .ledger import compact, fingerprint
 from .model import parse_time
 
@@ -73,7 +73,10 @@ def _snapshot(watches, candidates, reviews, start, stop):
     identities = witness.catalog(watches)
     links = {r.get("evidence"):r for r in reviews if isinstance(r, dict)}
     for row in candidates:
-        if not isinstance(row, dict) or not (start <= parse_time(row.get("observed_at")) < stop):
+        if (not isinstance(row, dict) or not witness._id(row.get("evidence"))
+                or not 8 <= len(row["evidence"]) <= 72):
+            raise ValueError("invalid capture ID")
+        if not (start <= parse_time(row.get("observed_at")) < stop):
             raise ValueError("candidate outside batch")
         review = links.get(row.get("evidence"))
         product = row.get("product") if row.get("v")==2 else (review or {}).get("product")
@@ -92,7 +95,7 @@ def _snapshot(watches, candidates, reviews, start, stop):
 
 
 def plan(watches, previous, previous_reviews, *, boundary, current=None, current_reviews=None,
-         as_of=None, near_bp=500):
+         as_of=None, near_bp=500, previous_gaps=(), current_gaps=()):
     """Plan one new window, optionally adding a second pass using a separate snapshot."""
     catalog = witness.catalog(watches)
     if not catalog:
@@ -103,7 +106,11 @@ def plan(watches, previous, previous_reviews, *, boundary, current=None, current
     if revision != (as_of is not None) or revision != (current_reviews is not None):
         raise ValueError("provide current captures, current reviews and as_of together")
     history = _snapshot(watches, previous, previous_reviews, stop - timedelta(hours=72), stop)
-    latest = {}
+    old_gaps = price_gaps.interruptions(catalog, previous_gaps, stop - timedelta(hours=72), stop)
+    history, history_gaps = price_gaps.suspend(history, old_gaps, previous, previous_reviews)
+    latest, blocked = {}, {}
+    if current_gaps and not revision:
+        raise ValueError("current gaps require a second pass")
     if revision:
         until = parse_time(as_of)
         if not stop < until <= stop + timedelta(hours=24):
@@ -111,6 +118,8 @@ def plan(watches, previous, previous_reviews, *, boundary, current=None, current
         if {w["evidence"] for w in previous} & {w["evidence"] for w in current}:
             raise ValueError("reused evidence across windows")
         latest = _snapshot(watches, current, current_reviews, stop, until)
+        events = price_gaps.interruptions(catalog, current_gaps, stop, until)
+        latest, blocked = price_gaps.suspend(latest, events, current, current_reviews)
     by_option = defaultdict(list)
     excluded = {}
     for key, item in sorted(catalog.items()):
@@ -123,6 +132,7 @@ def plan(watches, previous, previous_reviews, *, boundary, current=None, current
     if not by_option:
         raise ValueError("no eligible domestic single units")
     queued, details, initial, covered, skipped = [], [], [], [], []
+    paused = {}
     for spec, keys in sorted(by_option.items()):
         # Stable cohort when unrelated watches enter or leave the catalogue.
         code = fingerprint(list(spec))
@@ -135,7 +145,11 @@ def plan(watches, previous, previous_reviews, *, boundary, current=None, current
             covered.extend(sorted(available))
         else:
             remaining, escalated, available = dict(chosen), [], set()
-        skipped.extend(k for k in keys if k not in remaining and k not in available)
+        for key in keys:
+            if key in blocked:
+                paused[key] = blocked[key]
+                remaining.pop(key, None)
+        skipped.extend(k for k in keys if k not in remaining and k not in available and k not in paused)
         queued.extend(remaining)
         details.append(dict(option=code, tracked=len(keys), sweep=sweep,
                             first=chosen, confirmed_in_current=sorted(available),
@@ -144,8 +158,10 @@ def plan(watches, previous, previous_reviews, *, boundary, current=None, current
     count = dict(watches=len(catalog), options=len(details), excluded=len(excluded),
                  first=len(initial), current=len(covered), queue=len(queued), deferred=len(skipped),
                  expanded=sum(bool(r["reasons"]) for r in details))
-    if len(set(queued) | set(covered) | set(skipped) | set(excluded)) != len(catalog) or (
-            len(queued) + len(covered) + len(skipped) + len(excluded) != len(catalog)):
+    if paused:
+        count['paused'] = len(paused)
+    if len(set(queued) | set(covered) | set(skipped) | set(excluded) | set(paused)) != len(catalog) or (
+            len(queued) + len(covered) + len(skipped) + len(excluded) + len(paused) != len(catalog)):
         raise ValueError("watch accounting")
     queue = [catalog[k] for k in queued]
     report = dict(kind="manual_review_only", practice=any("（虚构）" in r["model"] for r in catalog.values()),
@@ -154,6 +170,8 @@ def plan(watches, previous, previous_reviews, *, boundary, current=None, current
                   intake=dict(previous=len(previous), current=len(current) if revision else 0),
                   by_platform=dict(Counter(row["platform"] for row in queue)), groups=details,
                   exclusions=excluded, deferred=skipped, watchlist_sha256=fingerprint([dict(sorted(catalog[k].items())) for k in sorted(catalog)]))
+    if paused or history_gaps:
+        report.update(paused=paused, previous_gaps=history_gaps)
     return report, queue
 
 
@@ -165,6 +183,8 @@ def main(argv=None):
     parser.add_argument("--near-bp", type=int, default=500)
     parser.add_argument("--current", type=Path)
     parser.add_argument("--current-reviews", type=Path)
+    parser.add_argument("--previous-gaps", type=Path)
+    parser.add_argument("--current-gaps", type=Path)
     parser.add_argument("--as-of", help="exclusive end of this second pass with timezone")
     a = parser.parse_args(argv)
     try:
@@ -172,7 +192,9 @@ def main(argv=None):
                              files.lines(a.previous_reviews), boundary=a.boundary, near_bp=a.near_bp,
                              current=files.lines(a.current) if a.current else None,
                              current_reviews=files.lines(a.current_reviews) if a.current_reviews else None,
-                             as_of=a.as_of)
+                             as_of=a.as_of,
+                             previous_gaps=files.lines(a.previous_gaps) if a.previous_gaps else (),
+                             current_gaps=files.lines(a.current_gaps) if a.current_gaps else ())
         a.out.mkdir(mode=0o700, parents=True, exist_ok=False)
         files.save_lines(a.out / "watchlist.ndjson", queue)
         files.save(a.out / "plan.json", report)

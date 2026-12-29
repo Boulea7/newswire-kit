@@ -35,6 +35,7 @@
 <button id="import" class="primary">导入清单</button>
 <input type="file" id="file" hidden aria-label="选择 watchlist.ndjson">
 <button id="download" disabled>导出 witnesses.ndjson</button>
+<button id="gapDownload" hidden>导出 gaps.ndjson</button>
 </div>
 </section>
 <p id="error" role="alert"></p>
@@ -43,6 +44,11 @@
 <p>导入 watchlist.ndjson，按平台和型号逐项核对。还没有清单时，可先练习或<a href="../index.html" target="_blank" rel="noopener">新建清单</a>。</p>
 </div>
 <div class="bar status"><strong id="count"></strong><span id="notice" role="status"></span></div>
+<details id="gapHistory" hidden>
+<summary id="gapCount"></summary>
+<p>撤销只影响本页。已下载的旧文件请自行弃用。</p>
+<div id="gapList"></div>
+</details>
 <div class="layout" hidden id="desk">
 <aside>
 <div class="filters">
@@ -62,6 +68,18 @@
 <label>SKU 编号<input readonly id="sku"></label>
 </div>
 <p id="expected"></p>
+<details id="gapPanel">
+<summary>记录缺口</summary>
+<p>无法核价时单独记录。不改变待查状态，不会自动重试。</p>
+<div class="fields">
+<label>范围<select id="gapScope" autocomplete="off"></select></label>
+<label>原因<select id="gapReason" required autocomplete="off"></select></label>
+</div>
+<div class="actions">
+<button id="gapSave" disabled>保存缺口</button>
+<span id="gapNotice" role="status"></span>
+</div>
+</details>
 <form autocomplete="off" spellcheck="false" id="readings">
 <fieldset id="verify">
 <legend>逐项核对</legend>
@@ -104,7 +122,7 @@
 <h2>使用说明</h2>
 <p>在普通浏览器或手机 App 自行登录自己的账号，按清单选择地区和规格。只抄录允许记录的商品字段，不填账号、地址、个人券、链接或凭据。无需提交订单。</p>
 <p>两次均需重新查看库存和两处含运费总额。缺项、冲突或售罄会留作待核。即使读数一致，也要用原清单和导出的记录在「离线复核」核实优惠条件与运费。</p>
-<p>本页不联网，不登录、不访问其他页面或操作交易。记录只保留在当前页面，刷新或关闭前请导出。导出包含本批所有完整记录，包括待核项。</p>
+<p>本页不联网，不登录、不访问其他页面或操作交易。记录只保留在当前页面，刷新或关闭前请导出。读数和缺口分别导出，均包含本批全部对应记录。可在上方「本批缺口」中查看、撤销和导出缺口。</p>
 </section>
 </main>
 </body>

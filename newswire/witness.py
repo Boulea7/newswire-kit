@@ -220,17 +220,35 @@ def _movement(timeline, eligible, cutoff, live, practice):
     return changes,skipped
 
 
-def _ocr_collisions(witnesses, eligible):
-    """Two names for one unbound pair cannot establish independent shop coverage."""
-    by_pair = defaultdict(list)
-    for entry in eligible:
-        w = witnesses[entry["line"] - 1]
-        if w["via"] == "ocr":
-            pair = tuple((parse_time(s["at"]), _exact(s["selection"]), s["stock"],
-                          s["top_fen"], s["button_fen"]) for s in w["samples"])
-            by_pair[w["platform"], pair].append(entry)
-    return {entry["line"] for group in by_pair.values()
-            if len({r["watch"] for r in group}) > 1 for entry in group}
+def _collisions(witnesses, bound):
+    """Check before duplicate-endpoint filtering. Fail closed on overlapping disagreements."""
+    by_pair, by_watch, held = defaultdict(list), defaultdict(list), {}
+    for item in bound:
+        line, watch = item["line"], item["watch"]
+        w = witnesses[line - 1]
+        pair = tuple((parse_time(s["at"]), _exact(s["selection"]), s["stock"],
+                      s["top_fen"], s["button_fen"]) for s in w["samples"])
+        by_pair[w["platform"], pair].append((watch, line, w["v"], w["via"]))
+        by_watch[watch].append((pair[0][0], pair[1][0], line, pair[0][1:]))
+    for group in by_pair.values():
+        if len({r[0] for r in group}) > 1 and any(r[2] == 1 for r in group):
+            code = "ocr_pair_collision" if all(r[3] == "ocr" for r in group) else "unbound_pair_collision"
+            held.update({r[1]: code for r in group})
+    for items in by_watch.values():
+        # An overlapping chain cannot certify a stable interval if the
+        # displayed value changes within it. Endpoints are inclusive.
+        last, lines, values = None, [], set()
+        for start, finish, line, fields in sorted(items):
+            if last is not None and start > last:
+                if len(values) > 1:
+                    held.update({k: "sample_time_conflict" for k in lines})
+                lines, values = [], set()
+            last = finish if last is None else max(finish, last)
+            lines.append(line)
+            values.add(fields)
+        if len(values) > 1:
+            held.update({k: "sample_time_conflict" for k in lines})
+    return held
 
 
 def reconcile(witnesses, reviews, watchlist, *, cutoff, live=True):
@@ -266,14 +284,18 @@ def reconcile(witnesses, reviews, watchlist, *, cutoff, live=True):
         raise ValueError("review without a matching witness")
     result = audit(offers, cutoff=cutoff, live=live, practice=practice)
     eligible = []
+    collisions = _collisions(witnesses, refs.values())
     for issue in result["issues"]:
-        rejected.append(dict(**refs[issue["line"]],reason=",".join(issue["reasons"])))
+        ref = refs[issue["line"]]
+        reasons = list(issue["reasons"])
+        if ref["line"] in collisions:
+            reasons.append(collisions[ref["line"]])
+        rejected.append(dict(**ref,reason=",".join(reasons)))
     for entry in result["eligible"]:
         pos = entry["line"]
         eligible.append(dict(**refs[pos],offer=offers[pos-1]))
-    collisions = _ocr_collisions(witnesses, eligible)
     if collisions:
-        rejected.extend(dict(line=e["line"],watch=e["watch"],reason="ocr_pair_collision")
+        rejected.extend(dict(line=e["line"],watch=e["watch"],reason=collisions[e["line"]])
                         for e in eligible if e["line"] in collisions)
         eligible = [e for e in eligible if e["line"] not in collisions]
     timeline = _linked(witnesses,reviews,watches,stop)
@@ -316,6 +338,7 @@ def board(witnesses, reviews, watchlist, *, cutoff, hours=24, live=True, observe
         if within:
             latest[key] = within[-1]
     cells = defaultdict(list)
+    conditions = {}
     counts = Counter()
     for key,item in sorted(watches.items()):
         state, price, origin, reviewed = "not_seen", None, None, None
@@ -334,7 +357,10 @@ def board(witnesses, reviews, watchlist, *, cutoff, hours=24, live=True, observe
                     state = "expired"
                 elif any(offer[k] != "none" for k in ("coupon","member","subsidy")):
                     state = "conditional"
+                elif offer["starts_at"] is not None:
+                    state = "campaign"
                 else:
+                    conditions[key] = offer["condition_source"]
                     state = "included"
                     price = offer["reads"][0]["button_fen"]
         counts[state] += 1
@@ -354,13 +380,16 @@ def board(witnesses, reviews, watchlist, *, cutoff, hours=24, live=True, observe
         for (brand,variant,pack,selection), candidates in sorted(options.items()):
             included = [r for r in candidates if r["status"]=="included"]
             mins = {}
-            for row in included:
+            mixed = len({conditions[row["watch"]] for row in included}) > 1
+            for row in ([] if mixed else included):
                 platform = row["platform"]
                 mins[platform] = min(row["price_fen"], mins.get(platform, row["price_fen"]))
             floor = min(mins.values(), default=None)
             variants.append(dict(brand=brand,variant=variant,pack=pack,selection=selection,
                                  tracked=len(candidates), covered=len(included),minimum_fen=floor,minima_fen=mins,
                                  tied=[r["watch"] for r in included if r["price_fen"] == floor]))
+            if mixed:
+                variants[-1]["hold"] = "mixed_conditions_source"
         only = variants[0] if len(variants) == 1 else None
         groups.append(dict(region=region,model=model,capacity=capacity,tracked=len(items),
                            variants=variants,mixed_options=only is None,

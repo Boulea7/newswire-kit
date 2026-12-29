@@ -8,6 +8,8 @@
   const stock = {in_stock:"有货",sold_out:"售罄",unknown:"库存未确认"};
   let state, personal, item, first, timer, draft = false;
 
+  const unsaved = batch => batch?.dirty || batch?.gapsDirty;
+
   function status(message = "") {
     $("mode").textContent = state?.practice ? "虚构练习　/　单独导出" : "本机记录　/　关闭前请导出";
     $("demo").textContent = state?.practice ? "退出练习" : "用虚构样本练习";
@@ -17,7 +19,7 @@
     $("count").textContent = state ?
       (state.practice ? "练习 · " : "") + "待查 " + (state.items.length-state.latest.size) +
       " / " + state.items.length + "　已记录 " + state.records.length + " 组" : "";
-    $("notice").textContent = message || (state?.dirty ? "有记录未导出" : "");
+    $("notice").textContent = [message,unsaved(state) ? "有记录未导出" : ""].filter(Boolean).join(" · ");
   }
 
   function clear() {
@@ -57,13 +59,80 @@
     if (active) queue.scrollTop = active.offsetTop;
   }
 
+  function gapReasons() {
+    const channel = $("gapScope").value === "channel";
+    $("gapReason").replaceChildren(new Option("请选择",""));
+    for (const [value,label] of Object.entries(channel ? check.common : check.reasons))
+      $("gapReason").add(new Option(label,value));
+    $("gapReason").value = "";
+    $("gapSave").disabled = true;
+    $("gapSave").textContent = channel ? "保存本平台同渠道缺口" : "保存商品缺口";
+    $("gapNotice").textContent = "";
+  }
+
+  function resetGap() {
+    $("gapScope").value = "item";
+    gapReasons();
+  }
+
+  function renderGaps() {
+    const gaps = state?.gaps || [];
+    $("gapDownload").hidden = $("gapHistory").hidden = !gaps.length;
+    $("gapCount").textContent = "本批缺口 · "+gaps.length+" 条 · 查看与撤销"+
+      (state?.gapsDirty ? " · 未导出" : "");
+    $("gapDownload").textContent = state?.practice ? "导出练习缺口" : "导出 gaps.ndjson";
+    $("gapList").replaceChildren();
+    if (!$("gapHistory").open) return;
+    for (const gap of gaps.slice().reverse()) {
+      const row = document.createElement("div"), label = document.createElement("span");
+      row.className = "bar";
+      label.textContent = [Catalog.markets[gap.platform],gap.channel,gap.watch ?? "全部商品",
+        check.reasons[gap.reason],new Date(gap.observed_at).toLocaleString()].join(" · ");
+      const undo = document.createElement("button");
+      undo.textContent = "撤销";
+      undo.setAttribute("aria-label","撤销 "+label.textContent);
+      undo.onclick = () => {
+        check.undoGap(state,gap);
+        $("gapNotice").textContent = "";
+        renderGaps();
+        status("已撤销缺口，旧下载文件不变");
+      };
+      row.append(label,undo);
+      $("gapList").append(row);
+    }
+  }
+
+  $("gapHistory").ontoggle = renderGaps;
+  $("gapScope").onchange = gapReasons;
+  $("gapReason").onchange = () => {
+    $("gapNotice").textContent = "";
+    $("gapSave").disabled = !$("gapReason").value;
+  };
+  $("gapSave").onclick = () => {
+    try {
+      const gap = check.addGap(state,item,$("gapReason").value,$("gapScope").value,Date.now());
+      const discard = !!first;
+      if (discard) clear();
+      resetGap();
+      renderGaps();
+      status();
+      $("gapNotice").textContent = "已保存 · "+[Catalog.markets[gap.platform],gap.channel,
+        gap.watch ?? "全部商品",check.reasons[gap.reason]].join(" · ")+
+        (discard ? "。已中断之前的读数，请重新核对两次。" : "");
+    } catch (error) { $("gapNotice").textContent = error.message; }
+  };
+
   function select(row, again = false) {
     clear();
     item = row;
     renderQueue();
     $("item").hidden = !row;
     $("empty").hidden = !!row;
+    $("gapPanel").open = false;
     if (!row) return;
+    $("gapScope").replaceChildren(new Option("仅当前商品 · "+row.watch,"item"),
+      new Option(Catalog.markets[row.platform]+" · "+row.channel+" 全部商品","channel"));
+    resetGap();
     $("source").textContent = [state.practice ? "虚构练习" : "清单 "+row.watch,
       Catalog.markets[row.platform],row.channel,row.region,row.shop].join(" · ");
     $("heading").textContent = row.brand+"　"+row.model;
@@ -85,6 +154,8 @@
 
   function open(batch) {
     state = batch;
+    $("gapHistory").open = false;
+    renderGaps();
     clear();
     $("error").textContent = "";
     desk.hidden = !state;
@@ -114,7 +185,7 @@
   $("demo").onclick = () => {
     if (!leaveDraft()) return;
     if (state?.practice) {
-      if (state.dirty && !window.confirm("退出后将丢弃未导出的练习记录，继续吗？")) return;
+      if (unsaved(state) && !window.confirm("退出后将丢弃未导出的练习读数和缺口，继续吗？")) return;
       open(personal);
     } else {
       personal = state;
@@ -137,7 +208,7 @@
       if (!leaveDraft()) return;
       if (incoming.practice) personal = state;
       else {
-        if (state?.records.length && !window.confirm("替换清单会移除本批记录，请先确认已导出。继续替换吗？")) return;
+        if ((state?.records.length || state?.gaps.length) && !window.confirm("替换清单会移除本批读数和缺口，请先确认已导出。继续替换吗？")) return;
         personal = null;
       }
       open(incoming);
@@ -193,18 +264,34 @@
     } catch (error) { $("problem").textContent = error.message; }
   };
 
-  $("download").onclick = () => {
-    const {name,text} = check.output(state);
+  function download({name,text}) {
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([text],{type:"application/x-ndjson;charset=utf-8"}));
     link.download = name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href),30000);
+  }
+  $("gapDownload").onclick = async () => {
+    const source = state;
+    $("gapDownload").disabled = true;
+    try {
+      const reply = await check.gapOutput(source);
+      if (source !== state) return;
+      download(reply);
+      state.gapsDirty = false;
+      renderGaps();
+      status("已请求下载缺口，请确认文件已保存");
+    } catch (error) {
+      if (source === state) status(error.message);
+    } finally { $("gapDownload").disabled = false; }
+  };
+  $("download").onclick = () => {
+    download(check.output(state));
     state.dirty = false;
     status("已请求下载，请确认文件已保存");
   };
   window.addEventListener("beforeunload",event => {
-    if (draft || state?.dirty || personal?.dirty) {
+    if (draft || unsaved(state) || unsaved(personal)) {
       event.preventDefault();
       event.returnValue = true;
     }
