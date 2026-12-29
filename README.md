@@ -38,7 +38,7 @@ The loopback feed server is documented in [`docs/serve.md`](docs/serve.md). It i
 
 > 先读 AGENTS.md，做一期指定栏目日报。确认截稿时刻、已批准的来源、观察库与回执。对一周资料按天分栏，先看主索引。让无工具小模型逐页初筛剩余标题，记录漏页。终审按编号展开关键证据，区分当日变化与后续补充。每条列最早来源、可核对的数字、适用条件和待证问题。交回本地日报、漏项清单、成本和可复算命令。演练和历史回放不能充作当天的实测。
 
-[硬件行业与访谈](docs/industry-feeds.md) · [同款批发价](docs/wholesale-compare.md) · [本机核价](docs/retail-checkout.md) · [小模型初筛](docs/sweep-worker.md) · [RSS、JSON 与 SSE](docs/serve.md)
+[硬件行业与访谈](docs/industry-feeds.md) · [同款批发价](docs/wholesale-compare.md) · [本机核价](docs/retail-checkout.md) · [小模型初筛](docs/sweep-worker.md) · [复查漏选](docs/revisit.md) · [RSS、JSON 与 SSE](docs/serve.md)
 
 对照价格时，先分开[经销商单价和含税单价](docs/dealer-table.md)、[显卡官网参考价](docs/brand-store.md)和[公开促销线索](docs/deal-leads.md)。一张表的多列只算一个来源。
 
