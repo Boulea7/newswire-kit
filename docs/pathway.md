@@ -20,3 +20,18 @@ python3 -B -m newswire.pathway run/table --detail run/pages --cutoff 2026-12-28T
 - 商家标签 `marker` 和 `marker_cny` 仅复制上期比较提示。“暂无改价记录”与“近期价格无变动”分别记作缺值和 0。没有上期日期，`comparison_date`、`day_change_cny` 始终为空。只有先归档两天可比的同品快照，才能另算观察间隔内的变化。
 
 例如，某款处理器的散片标价 820 元，盒装 850 元。当天可以说两种包装标价相差 30 元。表上散片显示较上期上涨 5 元，如果上期日期无法确认，口播应省去这项日涨跌。这里的数字是合成示例。
+
+## 两次观察之间发生了什么
+
+给两套原始快照和截止时刻。详情目录可省略或重复添加。即使两次只差几小时，输出也会保留实际观察时间。
+
+```sh
+python3 -B -m newswire.pathway_changes run/list-a run/list-b \
+  --before-detail run/detail-a --after-detail run/detail-b \
+  --cutoff 2025-11-05T19:00:00+00:00 > run/pairs.json
+python3 -B -m unittest discover -s tests -p test_pathway.py -v
+```
+
+1. 第一批详情和列表必须先于第二次列表观察完成。商品编号、链接、型号、栏目、分组、规格、包装与标签全部一致才比较。重复规格、同编号换品、栏目时钟倒退、同一版价格库存矛盾和只见一次的行放进 `excluded`。无配对时退出 2。
+2. 按 `sections` 看样本构成。把 `refreshed` 和 `pairs` 放在一起查看。重复看到旧表会增加相同的观察，不能证明期间价格保持不变。每行的 `delta_cny` 用第二次单价减第一次单价。上期箭头不参与计算。
+3. 用 `stock_changed` 追踪标价没动但供货变了的产品。另看 `either_order_only` 和 `both_details`。举例时优先选两次都核过详情的行，给出库存原词、观察区间和同一家经销商的限制。税费、实际库存、结算与市场整体仍未知。

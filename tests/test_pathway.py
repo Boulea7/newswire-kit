@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from newswire.pathway import LIST, parse_list, review, confirm_detail
+from newswire.pathway_changes import compare, run
 
 CPU = "插槽 · 4核8线程 · 3GHz · 睿频4GHz · 4MB · 60W · 散片 · 无核显"
 SAMPLES = [
@@ -122,6 +123,67 @@ class TestPathway(unittest.TestCase):
             (page/"0.html").write_bytes(RAM+b" ")
             with self.assertRaises(ValueError):
                 review(table, stop, [page])
+
+
+class TestPathwayChanges(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.stop = "2025-11-05T19:00:00+00:00"
+        self.old = fixture(self.root/"o", LIST, DATA.encode(), 4)
+        self.updated = DATA.replace("¥850", "¥840").replace("10:20", "10:26").replace("少量", "订货")
+        self.new = fixture(self.root/"n", LIST, self.updated.encode(), 10)
+
+    def test_period_marker_is_not_delta(self):
+        report = run(self.old, self.new, self.stop)
+        self.assertEqual(len(report["pairs"]), 4)
+        self.assertFalse(report["day_change_established"])
+        for p in report["pairs"]:
+            self.assertTrue(p["stock_changed"] and p["either_order_only"])
+            self.assertFalse(p["both_details"])
+            self.assertEqual(p["delta_cny"], -10)
+        self.assertEqual(report["sections"]["disk"]["lower"], 1)
+
+    def test_both_details_and_stop(self):
+        ref = LIST+"/memoryDetail?id=4"
+        a = fixture(self.root/"a", ref, RAM, 5)
+        b = fixture(self.root/"b", ref, RAM.replace(b"850", b"840").replace(
+            "少量".encode(), "订货".encode()), 12)
+        report = run(self.old, self.new, self.stop, [a], [b])
+        self.assertEqual([r["id"] for r in report["pairs"] if r["both_details"]], ["memory/4"])
+        with self.assertRaises(ValueError):
+            run(self.old, self.new, "2025-11-05T12:00:00Z", [a], [b])
+        with self.assertRaises(ValueError):
+            run(self.old, self.new, self.stop, [a], [a])
+
+    def test_no_fuzzy_match(self):
+        for change, why in [
+            (self.updated.replace("10:26", "10:20"), "conflicting_same_edition"),
+            (self.updated.replace("10:26", "10:19"), "backdated_label"),
+            (self.updated.replace("样品", "样品二"), "changed_spec"),
+        ]:
+            alt = fixture(self.root/why, LIST, change.encode(), 11)
+            r = run(self.old, alt, self.stop)
+            self.assertEqual(r["pairs"], [])
+            self.assertEqual({q["reason"] for q in r["excluded"]}, {why})
+
+    def test_duplicate_and_renumber(self):
+        a, b = [review(p, self.stop) for p in (self.old, self.new)]
+        b["rows"].append(dict(b["rows"][0], id="cpu/9", url=LIST+"/cpuDetail?id=9"))
+        c = compare(a, b)
+        self.assertEqual(len(c["pairs"]), 3)
+        self.assertEqual({q["reason"] for q in c["excluded"]}, {"duplicate_spec", "new_id"})
+        b["rows"].pop(0)
+        self.assertEqual({q["reason"] for q in compare(a,b)["excluded"]}, {"left_list","new_id"})
+
+    def test_no_order_reversal(self):
+        with self.assertRaises(ValueError):
+            run(self.new, self.old, self.stop)
+        with self.assertRaises(ValueError):
+            run(self.new, self.new, self.stop)
+        self.assertEqual(sum(v["stock_changed"] for v in run(
+            self.old, self.new, self.stop)["sections"].values()), 4)
 
 
 if __name__ == "__main__":
