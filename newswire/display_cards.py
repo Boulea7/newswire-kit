@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote_plus, urlsplit
 
 CN = timezone(timedelta(hours=8))
 BASE = "https://rmperday.com"
@@ -93,7 +93,7 @@ class Results(HTMLParser):
         if not text:
             return
         if self.row is None:
-            if "条报价线索" in text or "所选规格待确认" in text:
+            if "条报价线索" in text or "所选规格待确认" in text or text == "请先选择产品类型":
                 self.headers.append(text)
             return
         for _, field in self.stack:
@@ -132,22 +132,34 @@ def check_card(data, received, day):
     need(type(raw["ambiguous"]) is bool and type(raw["stale"]) is bool, "ambiguous flags")
     shop, title, spec = (tidy(raw[k]) for k in ("shop", "title", "spec"))
     platform = raw["platform"]
-    need(shop and title and platform in PLATFORMS, "missing title, store or platform")
+    need(title and platform in PLATFORMS, "missing title or platform")
     need(" ".join(parts("tag")) in PLATFORMS[platform], "platform mismatch")
     need(title == " ".join(parts("quote-card-title")), "title mismatch")
     slug, label, href = parts("buy")
     need(platform == slug and title == tidy(label or "") and href == raw["url"], "product link mismatch")
     need(re.fullmatch(r"/out/[A-Za-z0-9_-]{1,100}(?:\?source=deals)?", href), "unexpected link")
     details = parts("quote-details")
-    for prefix, key in (("店铺：", shop), ("采集：", raw["observed"])):
-        need(one([s[len(prefix):] for s in details if s.startswith(prefix)], prefix) == key, "visible field mismatch")
+    source = " ".join(parts("quote-source"))
+    label = "收录：" if source == "人工收录" else "采集："
+    seller = one([s[3:] for s in details if s.startswith("店铺：")], "shop")
+    need(seller == (shop or "平台未提供"), "visible store mismatch")
+    times = [s for s in details if s.startswith(("采集：", "收录："))]
+    need(times == [label + raw["observed"]], "visible time mismatch")
     stamp = datetime.strptime(raw["observed"], "%Y-%m-%d %H:%M").replace(tzinfo=CN)
     need(stamp.strftime("%Y-%m-%d %H:%M") == raw["observed"], "noncanonical timestamp")
     amount = money(raw["price"])
     price_text = " ".join(parts("quote-card-price"))
     visible = re.fullmatch(r"¥([0-9]{1,7}(?:\.[0-9]{1,2})?)\s*(.*)", price_text)
-    need(visible and money(visible[1]) == amount, "visible price mismatch")
     reasons = []
+    need(visible, "missing price")
+    if money(visible[1]) != amount:
+        # A manually indexed archive may show a different price from the card metadata.
+        # Neither amount is usable. An inconsistent platform quote still fails closed.
+        need(source == "人工收录", "visible price mismatch")
+        reasons.append("conflicting_manual_price")
+        amount = None
+    if seller == "平台未提供":
+        reasons.append("store_missing")
     if stamp > received:
         reasons.append("future")
     if stamp.date().isoformat() != day or received.date().isoformat() != day:
@@ -160,7 +172,7 @@ def check_card(data, received, day):
         reasons.append("price_type")
     if spec and not any(spec in s for s in details):
         reasons.append("variant_not_visible")
-    if " ".join(parts("quote-source")) != "平台采集":
+    if source != "平台采集":
         reasons.append("source_type")
     return dict(platform=platform, shop=shop, title=title, spec=spec, observed=stamp.isoformat(),
                 link_fingerprint=hashlib.sha256(href.encode()).hexdigest(), price_fen=amount,
@@ -179,6 +191,11 @@ def extract(body, url, received, available, cutoff):
     page.feed(body.decode("utf-8"))
     page.close()
     need(page.row is None and not page.stack and not page.skip, "incomplete response")
+    if "请先选择产品类型" in page.headers:
+        need(not page.rows and page.headers == ["请先选择产品类型"], "mixed search states")
+        return dict(url=url, received=a.isoformat(), available=b.isoformat(), cutoff=stop.isoformat(),
+                    digest=hashlib.sha256(body).hexdigest(), reported_hits=None, page_cards=0,
+                    not_shown=None, pending_spec=None, cards=[], hold="category_required")
     hits = one([int(m[1]) for h in page.headers if (m := re.fullmatch(r"([0-9]+)\s*条报价线索", h))], "hit count")
     held = [int(m[1]) for h in page.headers if (m := re.search(r"另有\s*([0-9]+)\s*条商品的所选规格待确认", h))]
     need(hits >= len(page.rows) and bool(page.rows) == bool(hits), "card count mismatch")
@@ -219,34 +236,44 @@ def read_path(path):
         return f.read(MAX+1)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("manifest", type=Path, help="Private, indexed receipt ledger beside 00.gz, 01.gz, ...")
-    parser.add_argument("--cutoff", required=True)
-    args = parser.parse_args()
-    plan = json.loads(args.manifest.read_text(encoding="utf8"), object_pairs_hook=unique)
+def read_manifest(manifest, cutoff):
+    """Recheck bytes, query binding and clocks before joining an additional search run."""
+    plan = json.loads(manifest.read_text(encoding="utf8"), object_pairs_hook=unique)
     need(plan["state"] == "complete" and len(plan["entries"]) == len(plan["queries"]), "incomplete run")
     pages = []
     last = None
     for i, entry in enumerate(plan["entries"]):
         name = f"{i:02d}.gz"
-        path = args.manifest.parent / name
+        path = manifest.parent / name
         need(entry["file"] == name and not path.is_symlink() and entry["status"] == 200, "unexpected local input")
         blob = read_path(path)
         need(0 < len(blob) <= MAX and hashlib.sha256(blob).hexdigest() == entry["sha256"], "page changed")
         start = instant(entry["start_utc"])
         finish = instant(entry["available"])
         need((last is None or last <= start) and start <= instant(entry["received_utc"]) <= finish
-             < instant(args.cutoff), "receipt order")
+             < instant(cutoff), "receipt order")
         need(entry["query"] == plan["queries"][i], "changed query order")
         last = finish
         if i == 0:
             need(entry["url"] == BASE + "/robots.txt" and entry["query"] is None, "rules receipt required")
             continue
-        page = extract(blob, entry["url"], entry["received_utc"], entry["available"], args.cutoff)
+        query = entry["query"]
+        need(isinstance(query, str) and query.strip(), "missing query")
+        encoded = query if query.startswith("category=") else "kw=" + quote_plus(query)
+        need(entry["url"] == BASE + "/deals?" + encoded, "wrong query URL")
+        page = extract(blob, entry["url"], entry["received_utc"], entry["available"], cutoff)
         need(page["page_cards"] == entry["cards"], "different card count")
         pages.append(page)
-    print(json.dumps(report(pages), ensure_ascii=False, indent=2))
+    need(pages, "no result pages")
+    return pages
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", type=Path, help="Private, indexed receipt ledger beside 00.gz, 01.gz, ...")
+    parser.add_argument("--cutoff", required=True)
+    args = parser.parse_args()
+    print(json.dumps(report(read_manifest(args.manifest, args.cutoff)), ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

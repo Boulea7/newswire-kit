@@ -28,6 +28,39 @@ def extract(cards, hits=1, seen=SEEN, available=SEEN):
 
 
 class Display(unittest.TestCase):
+    def test_category_gate_is_not_zero_results(self):
+        gate = "<h2>fixture<span>请先选择产品类型</span></h2>"
+        page = dc.extract(gate.encode(), URL, SEEN, SEEN, STOP)
+        self.assertEqual(page["hold"], "category_required")
+        self.assertIsNone(page["reported_hits"])
+        self.assertIsNone(page["not_shown"])
+        self.assertEqual(dc.report([page, extract(example())])["cards"], 1)
+        with self.assertRaises(ValueError):
+            extract(gate + example())
+        with self.assertRaises(ValueError):
+            dc.extract((gate + example()).encode(), URL, SEEN, SEEN, STOP)
+
+    def test_older_manual_and_missing_shop_are_never_quotes(self):
+        manual = (example(title="earlier kit").replace("平台采集", "人工收录").replace("采集：", "收录：")
+                  .replace("¥1088", "¥88").replace("p_abc", "p_old"))
+        no_store = (example(shop="").replace("店铺：</div>", "店铺：平台未提供</div>")
+                    .replace("p_abc", "p_unknown"))
+        out = dc.report([extract(manual + no_store + example(), hits=3)])
+        self.assertEqual((out["cards"], out["same_day_display"]), (3, 1))
+        self.assertEqual(out["exclusions"], {"conflicting_manual_price": 1, "source_type": 1, "store_missing": 1})
+        self.assertIsNone(out["rows"][0]["price_fen"])
+        for bad in [no_store.replace("平台未提供", "other"), no_store.replace("平台未提供", ""),
+                    manual.replace("收录：", "采集："), manual.replace("收录：", "采集：x</div><div>收录："),
+                    manual.replace("人工收录", "平台采集")]:
+            with self.assertRaises(ValueError):
+                extract(bad)
+
+    def test_same_link_in_invalid_store_cannot_validate_other_card(self):
+        no_store = example(shop="").replace("店铺：</div>", "店铺：平台未提供</div>")
+        out = dc.report([extract(no_store + example(), hits=2)])
+        self.assertEqual(out["same_day_display"], 0)
+        self.assertEqual(out["exclusions"]["reused_link"], 2)
+
     def test_pending_not_counted(self):
         p = extract(example(), hits=10)
         self.assertEqual((p["pending_spec"],p["not_shown"],p["page_cards"]), (29,9,1))
