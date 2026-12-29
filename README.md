@@ -40,7 +40,7 @@ The loopback feed server is documented in [`docs/serve.md`](docs/serve.md). It i
 
 [硬件行业与访谈](docs/industry-feeds.md) · [硬件订阅与增量回读](docs/hardware-rss.md) · [资讯站正文核时和数字核查](docs/wire-pages.md) · [同款批发价](docs/wholesale-compare.md) · [本机核价](docs/retail-checkout.md) · [小模型初筛](docs/sweep-worker.md) · [复查漏选](docs/revisit.md) · [RSS、JSON 与 SSE](docs/serve.md)
 
-对照价格时，先分开[经销商单价和含税单价](docs/dealer-table.md)、[显卡官网参考价](docs/brand-store.md)和[公开促销线索](docs/deal-leads.md)。一张表的多列只算一个来源。
+对照价格时，先分开[经销商单价和含税单价](docs/dealer-table.md)、[显卡官网参考价](docs/brand-store.md)和[公开促销线索](docs/deal-leads.md)。一张表的多列只算一个来源。用[厂商入口和型号核价](docs/supply-capture.md)查明店铺链接出处，再核对板块日期、型号报价日和在架记录更新日。
 
 [显卡挂牌与二手均价](docs/market-quotes.md)保留显存容量、统计窗口和实际存档时刻，缺报不补值。先检查当日覆盖和成批重复的报价，再用[来源分工](docs/price-sources.md)挑出需要回店核实的型号。
 
