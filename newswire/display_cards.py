@@ -93,7 +93,10 @@ class Results(HTMLParser):
         if not text:
             return
         if self.row is None:
-            if "条报价线索" in text or "所选规格待确认" in text or text == "请先选择产品类型":
+            if ("条报价线索" in text or "所选规格待确认" in text
+                    or text in {"请先选择产品类型", "请先选择总容量"}
+                    or re.fullmatch(r"\d+\s*条相关商品\s*·\s*待核价", text)
+                    or re.fullmatch(r"相关商品\s*·\s*\d+\s*条待核对规格与价格", text)):
                 self.headers.append(text)
             return
         for _, field in self.stack:
@@ -191,11 +194,22 @@ def extract(body, url, received, available, cutoff):
     page.feed(body.decode("utf-8"))
     page.close()
     need(page.row is None and not page.stack and not page.skip, "incomplete response")
-    if "请先选择产品类型" in page.headers:
-        need(not page.rows and page.headers == ["请先选择产品类型"], "mixed search states")
+    for prompt, why in (("请先选择产品类型", "category_required"), ("请先选择总容量", "capacity_required")):
+        if prompt in page.headers:
+            need(not page.rows and page.headers == [prompt], "mixed search states")
+            return dict(url=url, received=a.isoformat(), available=b.isoformat(), cutoff=stop.isoformat(),
+                        digest=hashlib.sha256(body).hexdigest(), reported_hits=None, page_cards=0,
+                        not_shown=None, pending_spec=None, cards=[], hold=why)
+    pending = [int(m[1]) for h in page.headers
+               if (m := re.fullmatch(r"(\d+)\s*条相关商品\s*·\s*待核价", h))]
+    if pending:
+        detail = [int(m[1]) for h in page.headers
+                  if (m := re.fullmatch(r"相关商品\s*·\s*(\d+)\s*条待核对规格与价格", h))]
+        need(not page.rows and len(page.headers) == 2 and one(pending, "candidate heading") > 0
+             and pending == detail, "inconsistent pending-only page")
         return dict(url=url, received=a.isoformat(), available=b.isoformat(), cutoff=stop.isoformat(),
-                    digest=hashlib.sha256(body).hexdigest(), reported_hits=None, page_cards=0,
-                    not_shown=None, pending_spec=None, cards=[], hold="category_required")
+                    digest=hashlib.sha256(body).hexdigest(), reported_hits=0, page_cards=0,
+                    not_shown=0, pending_spec=pending[0], cards=[], hold="no_selected_prices")
     hits = one([int(m[1]) for h in page.headers if (m := re.fullmatch(r"([0-9]+)\s*条报价线索", h))], "hit count")
     held = [int(m[1]) for h in page.headers if (m := re.search(r"另有\s*([0-9]+)\s*条商品的所选规格待确认", h))]
     need(hits >= len(page.rows) and bool(page.rows) == bool(hits), "card count mismatch")
@@ -223,7 +237,14 @@ def report(pages):
                 flags.add("reused_link")
         if len({(r["price_fen"], r["observed"], r["link_fingerprint"]) for _, _, r in group}) != 1:
             flags.add("conflict")
-        rows.append(dict(group[0][-1], hold=sorted(flags), appearances=[[i, j] for i, j, _ in group]))
+        row = dict(group[0][-1], hold=sorted(flags), appearances=[[i, j] for i, j, _ in group])
+        if "conflict" in flags:
+            row["observations"] = [
+                dict(ref=[i, j], price_fen=r["price_fen"], observed=r["observed"],
+                     link_fingerprint=r["link_fingerprint"], hold=r["hold"])
+                for i, j, r in group
+            ]
+        rows.append(row)
     return dict(kind="listing_leads_only", cards=sum(len(p["cards"]) for p in pages),
                 distinct=len(rows), same_day_display=sum(not r["hold"] for r in rows), verified_checkout=0,
                 exclusions=dict(Counter(f for r in rows for f in r["hold"])),

@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from newswire import part_queue as pq
+from newswire import public_prices as pp
 from newswire import display_cards as dc
 
 STOP = "2026-12-28T22:00:00+08:00"
@@ -55,9 +56,36 @@ class Queue(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "price or time"):
             pq.shortlist(new, 1, prior)
 
+    def test_planned_component_queries(self):
+        for kind in ("cpu", "gpu", "ssd"):
+            for query in pp.plan(kind, "all"):
+                with self.subTest(query=query):
+                    item = pq.target(dc.BASE + "/deals?" + query)
+                    self.assertIsNotNone(item)
+                    self.assertEqual(item[0], kind)
+            self.assertEqual(len(set(map(pq.model, pp.SETS[kind]))), len(pp.SETS[kind]))
+        for query, title in [
+            ("RTX 5090D V2", "华硕显卡 RTX5090 D V2 24GB"),
+            ("RX 9070 GRE", "蓝宝石 RX9070GRE 12G 显卡"),
+            ("Arc B580", "英特尔 ARC-B580 12GB 显卡"),
+            ("250KF Plus", "酷睿 Ultra 5 250KF PLUS 处理器"),
+            ("265K", "Intel CPU 265K 盒装"),
+        ]:
+            with self.subTest(query=query):
+                self.assertFalse(pq.checks(pq.model(query), card(title)))
+
     def test_model_boundaries(self):
         self.assertFalse(pq.checks(pq.model("990 PRO"), card("三星９９０ＰＲＯ固态硬盘 2TB")))
         for query, title in (
+            ("RTX 5090", "RTX 5090 D V2 显卡 24G"),
+            ("RTX 5090D", "RTX5090D V2 显卡 24G"),
+            ("RTX 5090D V2", "RTX5090D 显卡 32G"),
+            ("RX 9070", "RX 9070 GRE 显卡 12GB"),
+            ("Arc B580", "ARC B570 显卡 10GB"),
+            ("265K", "CPU 265KF"),
+            ("245K", "CPU 245K Plus"),
+            ("250K Plus", "CPU 250KF Plus"),
+            ("270K Plus", "CPU 270K"),
             ("980 PRO", "电热水瓶WP980PRO 5L"),
             ("RTX 5060", "显卡 RTX 5060Ti 16GB"),
             ("RTX 5060", "RTX 5060 SUPER 显卡 8GB"),
@@ -79,6 +107,47 @@ class Queue(unittest.TestCase):
         self.assertIn("multiple_capacities", pq.checks(pq.model("SN7100"), card("SN7100 1TB 固态 2tbSSD")))
         self.assertFalse(pq.checks(pq.model("SN7100"), card("SN7100 固态 2tbSSD 7000MB/s")))
         self.assertFalse(pq.checks(pq.model("i5-14600KF"), card("盒装 CPU i5-14600KF")))
+
+    def test_platform_filter_applies_to_every_appearance(self):
+        for query, title in (("gpu&kw=RTX+5060", "RTX5060 显卡 8GB"),
+                             ("cpu&kw=265K", "CPU 265K"),
+                             ("ssd&kw=990+PRO", "990 PRO SSD 2TB")):
+            with self.subTest(query=query):
+                base = "category=" + query
+                rows = [card(title)]
+                pages = [page(rows, base), page(rows, base + "&platform=tb")]
+                self.assertEqual(pq.shortlist(pages)["candidates"], 1)
+                pages.append(page(rows, base + "&platform=pdd"))
+                result = pq.shortlist(pages)
+                self.assertEqual(result["candidates"], 0)
+                self.assertEqual(result["held"][0]["reasons"], ["platform_mismatch"])
+
+    def test_multiple_gpu_makers(self):
+        item = pq.model("RTX 5070")
+        for brands in ("七彩虹华硕技嘉微星", "ASUS MSI", "影驰ZOTAC"):
+            self.assertIn("assortment", pq.checks(item, card(brands + " RTX5070 显卡12G")))
+        self.assertFalse(pq.checks(item, card("华硕 ASUS NVIDIA GeForce RTX 5070 12G 显卡")))
+
+    def test_multiple_gpu_series_one_brand(self):
+        item = pq.model("RX 9070 GRE")
+        for names in ("红魔暗黑犬游荡者", "暗黑犬 游荡者", "红魔游荡者"):
+            row = card("撼讯RX9070GRE" + names + "12G游戏显卡")
+            self.assertIn("assortment", pq.checks(item, row))
+        self.assertFalse(pq.checks(item, card("撼讯RX9070GRE游荡者12G游戏显卡")))
+
+    def test_rotate_shops_within_platform_capacity(self):
+        rows = [card("RTX5060 显卡 8G", key="a"),
+                dict(card("RTX5060 显卡 8G OC", key="b"), shop="a"),
+                card("RTX5060 显卡 8G", key="c"),
+                card("RTX5060 显卡 8G", key="d", platform="jd")]
+        picked = pq.shortlist([page(rows)], 4)["picks"]["RTX5060"]
+        self.assertEqual([row["refs"][0][1] for row in picked], [0, 3, 2, 1])
+        self.assertTrue(all("shop" not in row for row in picked))
+        seen = "2026-12-26T03:00:00+08:00"
+        old = dict(rows[1], observed=seen, price_fen=9000)
+        prior = dc.report([dict(page([old]), available=seen)])
+        changed = pq.shortlist([dict(page(rows), received=SEEN)], 1, prior)
+        self.assertEqual(changed["picks"]["RTX5060"][0]["refs"], [[0, 1]])
 
     def test_quarantine_and_collapse(self):
         a = card("显卡RTX5060 8G")

@@ -3,7 +3,6 @@ import argparse
 import http.client
 import json
 import re
-import ssl
 import time
 from collections import Counter
 from datetime import datetime, timezone
@@ -40,26 +39,7 @@ def write(folder, name, data):
 
 def request(url):
     check(url in POLICY or url in STORES or url in BOARDS or DETAIL.fullmatch(url), "unlisted URL")
-    host, port, path = fetch._target(url)
-    budget = fetch._Budget(18)
-    connection = fetch._Connection(host, port, timeout=budget.remaining(), context=ssl.create_default_context())
-    connection.budget = budget
-    connection.proxy = fetch._proxy(host, frozenset({host}))
-    if connection.proxy:
-        connection.set_tunnel(host, port, headers={"Host": host + ":443"})
-    try:
-        connection.request("GET", path, headers={
-            "User-Agent": quote_http.BOT, "Accept-Encoding": "gzip", "Connection": "close",
-        })
-        with connection.getresponse() as response:
-            if response.status != 200:
-                raise fetch.FetchError("stopped", response.status, fetch._retry(response.getheader("Retry-After")))
-            mime = response.getheader("Content-Type", "").partition(";")[0].lower().strip()
-            server = response.getheader("Date", "")
-            raw, _ = fetch._body(response, 1_000_000, False, None, budget)
-            return raw, mime, server
-    finally:
-        connection.close()
+    return quote_http._get_checked(url)
 
 
 def receive(url):

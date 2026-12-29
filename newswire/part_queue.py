@@ -17,9 +17,11 @@ from .display_cards import instant, need, read_manifest, report, unique
 MODELS = {
     "ssd": r"(?:(?:980|990|9100)[\s-]*PRO(?:[\s-]*PLUS)?|990[\s-]*EVO(?:[\s-]*PLUS)?|"
            r"SN[\s-]*(?:580|770|850X?|7100|8100)|GM[\s-]*7(?:[\s-]*PRO)?|TI[\s-]*(?:PLUS[\s-]*)?(?:600|5000|7100))",
-    "gpu": r"(?:(?:RTX|GTX)[\s-]*[1-5]\d{3}(?:[\s-]*TI)?(?:[\s-]*SUPER)?|"
-           r"RX[\s-]*[5-9]\d{3}(?:[\s-]*XT[X]?)?)",
-    "cpu": r"(?:1[0-4]\d{3}(?:KF|K|F|KS|T)?|[579]\d{3}(?:X3D|XT|X|F|G))",
+    "gpu": r"(?:RTX[\s-]*5090[\s-]*D(?:[\s-]*V2)?|ARC[\s-]*B(?:570|580)|"
+           r"(?:RTX|GTX)[\s-]*[1-5]\d{3}(?:[\s-]*TI)?(?:[\s-]*SUPER)?|"
+           r"RX[\s-]*[5-9]\d{3}(?:[\s-]*(?:XTX?|GRE))?)",
+    "cpu": r"(?:(?:245|265)KF?(?![\s-]*PLUS)|(?:270K|250KF?)[\s-]*PLUS|"
+           r"1[0-4]\d{3}(?:KF|K|F|KS|T)?|[579]\d{3}(?:X3D|XT|X|F|G))",
 }
 PRODUCT = re.compile(r"(?<![A-Z0-9])(?:" + "|".join(
     f"(?P<{key}>{expr})" for key, expr in MODELS.items()
@@ -30,7 +32,14 @@ STOP = re.compile(r"电热|水瓶|水壶|整机|主机(?:套装|电脑|全套)|�
                   r"拆机|二手|租赁|回收|维修|翻新|订金|定金|补差|支架|硬盘盒|散热片|"
                   r"转接卡|水冷头|背板|延长线|保护套|贴纸|空盒|不含显卡|[挡档][板片条]|导热垫|硅脂|"
                   r"风扇罩|风扇配件|替换风扇|风扇壳|排线|螺丝|外壳|散热器底座|^适[用配]|^专[用为]")
-BINS = ("魔刃", "圣刃", "金属大师", "无双", "星曜", "战斧", "火神", "烈焰战神", "雪豹", "雪鹰")
+BINS = ("魔刃", "圣刃", "金属大师", "无双", "星曜", "战斧", "火神", "烈焰战神", "雪豹", "雪鹰",
+        "红魔", "暗黑犬", "游荡者", "猎鹰", "魔鹰", "风魔", "脉动", "超白金")
+# Count manufacturers once, even when both the Chinese and English names occur.
+GPU_BRANDS = tuple(re.compile(pattern, re.ASCII) for pattern in (
+    r"华硕|\bASUS\b", r"微星|\bMSI\b", r"技嘉|\bGIGABYTE\b", r"七彩虹|\bCOLORFUL\b",
+    r"索泰|\bZOTAC\b", r"影驰|\bGALAX\b", r"映众|\bINNO3D\b", r"耕升|\bGAINWARD\b",
+    r"撼讯|\bPOWERCOLOR\b", r"万丽|\bMANLI\b", r"必恩威|\bPNY\b", r"蓝宝石|\bSAPPHIRE\b", r"讯景|\bXFX\b",
+))
 OFFER = re.compile(r"补贴|[领用抵]券|券后|返[现卡]|以旧换新|限地区|会员价|学生价|拼团")
 CHOICE = re.compile(r"[/、|]|"
                     r"多款|多种|可选|随机|二选一|任选|混发|[1-9]\s*[代系]?\s*[/、]\s*I[3579]")
@@ -52,12 +61,19 @@ def model(s):
     return (hit.lastgroup, token(hit[0])) if hit else None
 
 
-def target(url):
+def search_params(url):
     params = parse_qsl(urlsplit(url).query, keep_blank_values=True, max_num_fields=24)
     need(len(dict(params)) == len(params), "duplicate filter")
-    query = dict(params)
+    return dict(params)
+
+
+def component(query):
     item = model(query.get("kw", ""))
     return item if item and query.get("category", item[0]) == item[0] else None
+
+
+def target(url):
+    return component(search_params(url))
 
 
 def checks(item, row):
@@ -69,7 +85,8 @@ def checks(item, row):
         issues.add("other_product_or_condition")
     if OFFER.search(body):
         issues.add("promotion_conditions")
-    if kind == "gpu" and sum(word in body for word in BINS) > 1:
+    if kind == "gpu" and (sum(word in body for word in BINS) > 1
+                          or sum(bool(brand.search(body)) for brand in GPU_BRANDS) > 1):
         issues.add("assortment")
     if CHOICE.search(re.sub(r"(?<=B)/S\b", "", body)):
         issues.add("assortment")
@@ -128,13 +145,18 @@ def watch_rows(prior, data, first):
     return output, moved
 
 
+def interleave(groups):
+    return [group[n] for n in range(max(map(len, groups))) for group in groups if n < len(group)]
+
+
 def shortlist(pages, limit=3, prior=None):
     need(type(limit) is int and 1 <= limit <= 20, "limit must be 1..20")
     data = report(pages)
     watch, moved = [], set()
     if prior is not None:
         watch, moved = watch_rows(prior, data, min(instant(p["received"]) for p in pages))
-    targets = [target(p["url"]) for p in pages]
+    params = [search_params(p["url"]) for p in pages]
+    targets = [component(query) for query in params]
     kits = [memory_pair.filters(p["url"]) for p in pages]
     per_model = defaultdict(list)
     statuses = Counter()
@@ -150,7 +172,7 @@ def shortlist(pages, limit=3, prior=None):
         size = None
         if selectors != {None}:
             body = norm(row["title"] + " " + row["spec"])
-            pair, flags = memory_pair.match(selectors, body)
+            pair, flags = memory_pair.match(selectors, body, row["platform"])
             flags.update(row["hold"])
             if STOP.search(body):
                 flags.add("other_product_or_condition")
@@ -166,6 +188,8 @@ def shortlist(pages, limit=3, prior=None):
         else:
             name = key[1]
             problems = checks(key, row)
+            if any(params[i].get("platform", row["platform"]) != row["platform"] for i, _ in row["appearances"]):
+                problems.append("platform_mismatch")
             capacity = UNITS.search(norm(row["title"] + " " + row["spec"]))
             size = "".join(capacity.groups()) if capacity and key[0] != "cpu" else None
         if selectors != {None} or key:
@@ -182,13 +206,15 @@ def shortlist(pages, limit=3, prior=None):
         per_model[name].append(dict(platform=row["platform"], capacity_hint=size,
                                       moved=identity(row) in moved, observed=row["observed"],
                                       display_fen=row["price_fen"], refs=note["refs"]))
-    # Prefer recency then source order. Spread attention across platforms and capacities before taking duplicates.
+    # Within a platform and capacity, rotate through shops in order of their newest listing.
     picks = {}
     for name, pool in sorted(per_model.items()):
-        groups = defaultdict(list)
+        groups = defaultdict(lambda: defaultdict(list))
         for row in sorted(pool, key=lambda x: datetime.fromisoformat(x["observed"]), reverse=True):
-            groups[row["platform"], row["capacity_hint"]].append(row)
-        ranked = [g[n] for n in range(max(map(len, groups.values()))) for g in groups.values() if len(g) > n]
+            i, j = row["refs"][0]
+            shop = norm(pages[i]["cards"][j]["shop"])
+            groups[row["platform"], row["capacity_hint"]][shop].append(row)
+        ranked = interleave([interleave(shops.values()) for shops in groups.values()])
         ranked.sort(key=lambda r: not r["moved"])
         picks[name] = ranked[:limit]
     active = {tuple(row["refs"][0]) for group in picks.values() for row in group}
@@ -196,7 +222,7 @@ def shortlist(pages, limit=3, prior=None):
         entry["picked"] = bool(entry["refs"] and tuple(entry["refs"][0]) in active)
     return dict(kind="review_only", watch_counts=dict(Counter(r["state"] for r in watch)), watch=watch, cutoff=pages[0]["cutoff"], cards=data["cards"],
                 distinct=data["distinct"], same_day_display=data["same_day_display"],
-                gated=[n for n, p in enumerate(pages) if p.get("hold") == "category_required"],
+                gated=[n for n, p in enumerate(pages) if p.get("hold")],
                 exclusions_among_same_day=dict(sorted(statuses.items())),
                 candidates=sum(map(len, per_model.values())), verified_checkout=0, picks=picks,
                 omitted_by_limit={k: len(v) - limit for k, v in per_model.items() if len(v) > limit},

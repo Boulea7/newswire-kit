@@ -68,3 +68,32 @@ def get(url):
             return fetch._body(res, MAX_BYTES, False, None, budget)[0]
     finally:
         conn.close()
+
+
+def _get_checked(url, *, result_query=None):
+    """One bounded retrieval after the caller validates its fixed catalog and access rules."""
+    host, port, path = fetch._target(url)
+    if result_query is not None:
+        require(url == "https://rmperday.com/deals"
+                and re.fullmatch(r"category=(?:gpu|cpu|ssd|memory)(?:&[a-z_]{1,15}=[A-Za-z0-9+]{1,24}){1,8}",
+                                 result_query), "bad result query")
+        path += "?" + result_query
+    budget = fetch._Budget(18)
+    connection = fetch._Connection(host, port, timeout=budget.remaining(), context=ssl.create_default_context())
+    connection.budget = budget
+    connection.proxy = fetch._proxy(host, frozenset({host}))
+    if connection.proxy:
+        connection.set_tunnel(host, port, headers={"Host": host + ":443"})
+    try:
+        connection.request("GET", path, headers={
+            "User-Agent": BOT, "Accept-Encoding": "gzip", "Connection": "close",
+        })
+        with connection.getresponse() as response:
+            if response.status != 200:
+                raise fetch.FetchError("stopped", response.status, fetch._retry(response.getheader("Retry-After")))
+            mime = response.getheader("Content-Type", "").partition(";")[0].lower().strip()
+            server = response.getheader("Date", "")
+            raw, _ = fetch._body(response, MAX_BYTES, False, None, budget)
+            return raw, mime, server
+    finally:
+        connection.close()

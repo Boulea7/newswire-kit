@@ -1,4 +1,5 @@
 import unittest
+from urllib.parse import parse_qs
 
 from newswire import part_queue as queue
 
@@ -84,3 +85,53 @@ class TestMemoryPairs(unittest.TestCase):
         b["cards"][0]["hold"].append("different_day")
         b["cards"][1]["price_fen"] += 1
         self.assertFalse(queue.shortlist([a, b])["picks"])
+
+    def test_public_ram_plan(self):
+        from newswire.public_prices import plan
+
+        for platform in ("all", "tb", "jd", "pdd"):
+            for query in plan("ram", platform):
+                with self.subTest(query=query):
+                    fields = parse_qs(query)
+                    gen = int(fields["p_ddr"][0])
+                    total = int(fields["p_capacity"][0])
+                    rate = 3200 if gen == 4 else 6000
+                    title = f"样例台式内存 DDR{gen} {total // 2}GB×2 {rate}MT/s"
+                    name = f"DDR{gen}-{total}G-{total // 2}Gx2-{rate}"
+                    pages = [page([title], query + suffix)
+                             for suffix in ("", "&page=1", "&page=2", "&page=3")]
+                    if platform != "all":
+                        for p in pages:
+                            p["cards"][0]["platform"] = platform
+                    result = queue.shortlist(pages)
+                    self.assertEqual(result["picks"][name][0]["refs"], [[i, 0] for i in range(4)])
+                    self.assertEqual(result["verified_checkout"], 0)
+
+    def test_ddr4_speed_and_capacity(self):
+        broad = "category=memory&p_ddr=4&p_capacity=16&p_count=2"
+        for rate in (2133, 2400, 2666, 2933, 3000, 3200, 3600):
+            title = f"样例 DDR4 台式内存 16G (8*2) {rate}MHz"
+            pages = [page([title], broad), page([title], broad + f"&p_speed={rate}")]
+            self.assertIn(f"DDR4-16G-8Gx2-{rate}", queue.shortlist(pages)["picks"])
+        title = "样例 DDR4 桌面内存 2×8GB 3200"
+        for text in ("DDR5", "16GB×2", "32GB", "8GB", "2666", "6000", "3300MHz", "单条", "ECC"):
+            with self.subTest(text=text):
+                self.assertFalse(run(title + " " + text, broad)["picks"])
+        for speed in ("", "¥3200", "3200元", "6000", "4600MHz"):
+            self.assertFalse(run(title.replace("3200", speed), broad)["picks"])
+        self.assertFalse(run(TITLE + " 3200")["picks"])
+        for query in (broad + "&p_speed=3600", broad.replace("=16", "=32"),
+                      broad.replace("=16", "=64"), broad + "&p_speed=6000"):
+            self.assertFalse(queue.shortlist([page([title], broad), page([title], query)])["picks"])
+        shared = TITLE.replace("6000", "4000")
+        self.assertFalse(queue.shortlist([page([shared], BOTH), page([shared], BOTH.replace("=5", "=4"))])["picks"])
+
+    def test_navigation_restrictions(self):
+        for suffix in ("sort=", "sort=price", "page=0", "page=4", "page=01", "page=", "platform=",
+                       "platform=dy", "platform=all", "platform=jd", "platform=pdd", "extra=updated"):
+            with self.subTest(suffix=suffix):
+                result = queue.shortlist([page([TITLE]), page([TITLE], FAST + "&" + suffix)])
+                self.assertFalse(result["picks"])
+        for field in ("platform=tb", "page=2", "sort=updated"):
+            with self.assertRaises(ValueError):
+                run(TITLE, FAST + f"&{field}&{field}")

@@ -1,4 +1,4 @@
-"""Route DDR5 desktop pair listings by visible kit size and speed. No price inference."""
+"""Route DDR4 and DDR5 desktop pair listings by visible kit size and speed. No price inference."""
 from __future__ import annotations
 
 import re
@@ -7,7 +7,13 @@ from urllib.parse import parse_qsl, urlsplit
 from .display_cards import need
 
 # Numeric filters select possible rows. Do not promote them into evidence about a title.
-RATE = re.compile(r"(?<![\d.])([4-9]\d00|10000)(?![\d.])")
+CAPACITIES = {"4": {"16", "32"}, "5": {"32", "48", "64", "96", "128"}}
+SPEEDS = {
+    "4": r"2133|2400|2666|2800|2933|3000|3200|3333|3466|3600|3733|3800|4000",
+    "5": r"[4-9][0-9]00|10000",
+}
+# Check both generations even when the search only requests one.
+RATE = re.compile(r"(?<![\d.])(" + "|".join(SPEEDS.values()) + r")(?![\d.])")
 CAP = re.compile(r"(?<![\d.])(\d{1,4})(?:\.0)?\s*G(?:B)?(?!HZ)")
 LEFT = re.compile(r"(?<![\d.])(\d{1,3})\s*(GB|G)?\s*[*X×]\s*(\d+)(?![\d.])")
 RIGHT = re.compile(r"(?<![\d.])(\d+)\s*[*X×]\s*(\d{1,3})\s*GB?(?![A-Z0-9])")
@@ -24,15 +30,19 @@ def filters(url):
     need(len(q) == len(params), "duplicate filter")
     if q.get("category") != "memory":
         return None
-    if (set(q) - {"category", "p_ddr", "p_count", "p_capacity", "p_speed"}
-            or q.get("p_ddr") != "5" or q.get("p_count") != "2"
-            or q.get("p_capacity") not in {"32", "48", "64", "96", "128"}
-            or ("p_speed" in q and not RATE.fullmatch(q["p_speed"]))):
+    generation = q.get("p_ddr")
+    if (set(q) - {"category", "p_ddr", "p_count", "p_capacity", "p_speed", "sort", "page", "platform"}
+            or generation not in CAPACITIES or q.get("p_count") != "2"
+            or q.get("p_capacity") not in CAPACITIES[generation]
+            or q.get("sort", "updated") != "updated"
+            or q.get("page", "1") not in {"1", "2", "3"}
+            or q.get("platform") not in {None, "tb", "jd", "pdd"}
+            or ("p_speed" in q and not re.fullmatch(SPEEDS[generation], q["p_speed"]))):
         return ()
-    return int(q["p_capacity"]), int(q["p_speed"]) if "p_speed" in q else None
+    return generation, int(q["p_capacity"]), q.get("p_speed"), q.get("platform")
 
 
-def match(queries, body):
+def match(queries, body, platform=None):
     """Check every occurrence. A broad result must not clear a narrower disagreement."""
     errors = set()
     if any(x is None for x in queries):
@@ -41,15 +51,16 @@ def match(queries, body):
         errors.add("unsupported_search")
     if errors:
         return None, errors
-    totals = {t for t, _ in queries}
-    requested = {r for _, r in queries if r is not None}
-    if len(totals) != 1 or len(requested) > 1:
+    kits = {(g, t) for g, t, _, _ in queries}
+    requested = {r for _, _, r, _ in queries if r is not None}
+    platforms = {p for _, _, _, p in queries if p is not None}
+    if len(kits) != 1 or len(requested) > 1 or platforms - {platform}:
         return None, {"cross_query"}
-    total = totals.pop()
+    generation, total = kits.pop()
     half = total // 2
     if not re.search("台式|桌面|UDIMM", body) or "内存" not in body:
         errors.add("no_desktop_memory")
-    if set(re.findall(r"DDR[\s-]*(\d+)", body)) != {"5"}:
+    if set(re.findall(r"DDR[\s-]*(\d+)", body)) != {generation}:
         errors.add("wrong_generation")
     if EXCLUDE.search(body):
         errors.add("other_product_or_condition")
@@ -74,10 +85,11 @@ def match(queries, body):
     if any(int(n) != total for n in CAP.findall(residue)):
         errors.add("multiple_capacities")
     rates = re.sub(r"[¥￥$]\s*\d+|\d+\s*(?:元|件|单|笔)|\d{4,}\s*MB/S", " ", body)
-    speeds = {int(n) for n in RATE.findall(rates)}
-    labelled = {int(n) for n in re.findall(r"(\d{3,5})\s*(?:MT/S|MHZ)", body)}
-    if len(speeds) != 1 or requested - speeds or labelled - speeds:
+    speeds = set(RATE.findall(rates))
+    labelled = set(re.findall(r"(\d{3,5})\s*(?:MT/S|MHZ)", body))
+    if (len(speeds) != 1 or requested - speeds or labelled - speeds
+            or not all(re.fullmatch(SPEEDS[generation], n) for n in speeds)):
         errors.add("speed_unconfirmed")
     if errors:
         return None, errors
-    return (f"DDR5-{total}G-{half}Gx2-{speeds.pop()}", f"{total}G"), set()
+    return (f"DDR{generation}-{total}G-{half}Gx2-{speeds.pop()}", f"{total}G"), set()
