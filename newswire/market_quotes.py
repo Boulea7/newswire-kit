@@ -5,33 +5,25 @@ from __future__ import annotations
 import argparse
 import http.client
 import re
-import ssl
 import time
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
-from urllib.robotparser import RobotFileParser
 
 from . import article, fetch, files, ledger, model
 from .brand_store import Page, content
+from . import quote_http
+from .quote_http import BOT, MAX_BYTES, SLUG, require, rules
 
 HOST = "cdgpu.cn"
 ORIGIN = "https://" + HOST
 INDEX = ORIGIN + "/market/"
 POLICY = ORIGIN + "/robots.txt"
-SLUG = re.compile(r"rtx-[345][0-9]{3}(?:-ti|-super|-d|-v2){0,2}(?:-[1-9][0-9]?gb)?")
-BOT = "newswire-kit/1.0"
 CN = timezone(timedelta(hours=8))
-MAX_BYTES = 1_000_000
 LIMIT = 32
 DISPLAY = "全新挂牌价"
 USED = "二手成交均价"
-
-
-def require(ok, message):
-    if not ok:
-        raise ValueError(message)
 
 
 def only(node, selector):
@@ -74,50 +66,11 @@ def directory(raw):
     return selected
 
 
-def rules(raw):
-    text = raw.decode("utf-8-sig")
-    require(re.search(r"(?im)^user-agent\s*:", text) and "<" not in text
-            and len(raw) <= 500_000 and not article._GATE.search(text), "bad robots policy")
-    for raw_line in text.splitlines():
-        name, _, value = raw_line.partition("#")[0].partition(":")
-        name, value = name.strip().lower(), value.strip()
-        if name == "crawl-delay":
-            require(value.isascii() and value.isdecimal(), "unsupported delay")
-        if name == "request-rate":
-            require(re.fullmatch(r"[1-9][0-9]*/[1-9][0-9]*", value), "unsupported request rate")
-    bot = RobotFileParser()
-    bot.parse(text.splitlines())
-    rate = bot.request_rate(BOT)
-    delay = max(3, bot.crawl_delay(BOT) or 0)
-    if rate:
-        require(rate.requests > 0, "bad rate")
-        delay = max(delay, rate.seconds)
-    require(delay <= 60, "policy delay exceeds session limit")
-    return bot, delay
-
-
 def get(url):
     require(url in (INDEX, POLICY) or (
         url.startswith(INDEX) and url.endswith("/") and SLUG.fullmatch(url[len(INDEX):-1])
     ), "invalid request")
-    budget = fetch._Budget(20)
-    conn = fetch._Connection(HOST, 443, timeout=budget.remaining(), context=ssl.create_default_context())
-    conn.budget = budget
-    conn.proxy = fetch._proxy(HOST, frozenset({HOST}))
-    if conn.proxy:
-        conn.set_tunnel(HOST, 443, headers={"Host": HOST + ":443"})
-    try:
-        conn.request("GET", url[len(ORIGIN):], headers={
-            "User-Agent": BOT, "Accept-Encoding": "gzip", "Connection": "close",
-        })
-        with conn.getresponse() as res:
-            if res.status != 200:
-                raise fetch.FetchError("stopped", res.status, fetch._retry(res.getheader("Retry-After")))
-            mime = res.getheader("Content-Type", "").split(";")[0].lower().strip()
-            require(mime == ("text/plain" if url == POLICY else "text/html"), "invalid content type")
-            return fetch._body(res, MAX_BYTES, False, None, budget)[0]
-    finally:
-        conn.close()
+    return quote_http.get(url)
 
 
 def put(folder, name, body):
@@ -379,18 +332,65 @@ def replay(folder, pin, cutoff, day):
             "limits": "挂牌与二手滚动均价分列，未核成交明细、样本数及原平台。回放按实际存档时间截断。"}
 
 
+def coverage(view):
+    """Count reported and comparable models after the existing date and receipt filters.
+
+    Repetition is a reason to check the source, not proof of a missed update.
+    A pair is never made across missing dates, series or windows.
+    """
+    daily = {}
+    latest = {}
+    for kind in ("new", "used"):
+        seen = set()
+        quoted = set()
+        last = None
+        for item in view["rows"]:
+            name = item["name"]
+            history = {q["day"]: q for q in item.get(kind, []) if q["day"] <= view["day"]}
+            if history:
+                seen.add(name)
+                last = max(last or "", max(history))
+            if view["day"] in history:
+                quoted.add(name)
+            for day, now in history.items():
+                key = (day, kind, now["window"])
+                counts = daily.setdefault(key, dict(day=day, series=kind, window=now["window"],
+                                                      quoted=0, pairs=0, unchanged=0))
+                counts["quoted"] += 1
+                prior_day = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+                prior = history.get(prior_day)
+                if prior and now["window"] == prior["window"]:
+                    counts["pairs"] += 1
+                    counts["unchanged"] += int(now["fen"] == prior["fen"])
+        latest[kind] = {"in_history": len(seen), "on_day": len(quoted), "last": last}
+    entries = []
+    for key in sorted(daily):
+        counts = daily[key]
+        n = counts["pairs"]
+        counts["check_repeat"] = n >= 10 and 10 * counts["unchanged"] >= 9 * n
+        entries.append(counts)
+    return {"day": view["day"], "cutoff": view["cutoff"], "source": view["source"],
+            "latest": latest, "daily": entries, "review": len(view["held"])}
+
+
 def digest(view):
     """First-pass shortlist only. Use the full replay for observation times and citations."""
     cards = []
     missing = {"new": 0, "used": 0}
+    report = coverage(view)
+    prior_day = (date.fromisoformat(view["day"]) - timedelta(days=1)).isoformat()
+    checks = [d for d in report["daily"] if d["check_repeat"] and d["day"] in (prior_day, view["day"])]
+    flagged = {(d["series"], d["window"]) for d in checks}
     for row in view["rows"]:
         for name, obs in row["on_day"].items():
             if obs["status"] == "missing":
                 missing[name] += 1
                 continue
-            cards.append([row["name"], name, obs["window"], obs["fen"], obs.get("delta_fen"),
-                          obs["status"]])
+            mark = obs["status"] == "pair" and (name, obs["window"]) in flagged
+            cards.append([row["name"], name, obs["window"], obs["fen"],
+                          None if mark else obs.get("delta_fen"), "check_repeat" if mark else obs["status"]])
     return {**{k: v for k, v in view.items() if k not in {"rows", "held"}},
+            "latest": report["latest"], "check_repeat": checks,
             "columns": ["model", "series", "average_days", "price_fen", "delta_fen", "status"],
             "cards": cards, "unquoted_series": missing, "review": len(view["held"])}
 
@@ -406,14 +406,20 @@ def main(argv=None):
     show.add_argument("--sha256", required=True)
     show.add_argument("--cutoff", required=True, type=model.parse_time)
     show.add_argument("--day", required=True, help="quoted day YYYY-MM-DD in China")
-    show.add_argument("--digest", action="store_true", help="compact first pass, omit history")
+    mode = show.add_mutually_exclusive_group()
+    mode.add_argument("--digest", action="store_true", help="compact first pass, omit history")
+    mode.add_argument("--coverage", action="store_true", help="model counts and repeated values by day and window")
     arg = parser.parse_args(argv)
     if arg.mode == "capture":
         result = capture(arg.out, arg.limit)
         print(ledger.compact(result))
         return int(result["reason"] != "end")
     view = replay(arg.folder, arg.sha256, arg.cutoff, arg.day)
-    print(ledger.compact(digest(view) if arg.digest else view))
+    if arg.coverage:
+        view = coverage(view)
+    elif arg.digest:
+        view = digest(view)
+    print(ledger.compact(view))
     return 0
 
 

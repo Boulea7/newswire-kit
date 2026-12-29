@@ -7,7 +7,7 @@
 ## 离线验收
 
 ```sh
-python3 -B -m unittest discover -s tests -p 'test_market_quotes.py'
+python3 -B -m unittest discover -s tests -p 'test_market*.py'
 python3 -B -m newswire.market_quotes --help
 ```
 
@@ -36,6 +36,7 @@ read_market() {
   python3 -B -m newswire.market_quotes replay "$work/batch" --sha256 "$pin" \
     --cutoff "$until_time" --day "$day" "$@"
 }
+read_market --coverage > "$work/coverage.json"
 read_market --digest > "$work/desk.json"
 read_market > "$work/evidence.json"
 ```
@@ -43,3 +44,13 @@ read_market > "$work/evidence.json"
 - 初筛模型只看 desk.json。按型号、序列、平均天数区分。金额和变化均为人民币分。空白变化不可作零处理。`new` 是挂牌，`used` 是二手统计。`pair` 表示同口径且有前一自然日，`one` 表示缺前一日，`window_changed` 表示平均窗口变化。滚动窗口重叠，不能把差值解释为当日成交均价的涨跌。
 - 终审按型号和序列展开 evidence.json，回查 origin、observed、历史日、口径、冲突和缺报。列表与详情同日不同价或没有可核对的同日时，暂停使用对应的全新序列。二手序列独立评估。未展示的日子保持缺失。出现 held 先复查页面结构。部分成功可读，不能据此宣称覆盖完整。
 - 两个时间分开。day 选择报价日，cutoff 按实际页面保存完成时刻截断，等于截止时刻的页面也排除。历史报价在截稿后才读到，只能用于事后核查。不要向盲测编辑传递回执、后读资料或仓库文件。
+
+## 数据没变，还是网页没更新
+
+先比 `latest` 里每种口径的历史可见型号数 `in_history`、当日报价数 `on_day` 和最近报价日 `last`。如果有 24 款历史二手记录，今天只有 0 款，日报应写今天没有新报价。旧字段 `unquoted_series` 会把只有挂牌的型号也算进缺二手报价的数量里，不宜直接算缺报率。
+
+`--coverage` 按日期、挂牌或二手、平均天数分组。`quoted` 是当天报价数，`pairs` 只数前一自然日也有同口径的型号，`unchanged` 是其中金额相同的数量。没有记录的整天不会生成占位行。缺一天不跨天算涨跌。
+
+当一组至少可比 10 款，且至少九成报价重复，标记 `check_repeat`。这是编辑复核提醒，无法证明停更，也可能是市场整体稳定。如果一对报价的任一端在提醒日，`--digest` 中该组全部可比行的状态改为 `check_repeat`，变化留空。原始金额、时间和可复算的差额仍在完整回放中。不要将被筛掉的样本视为持平或从历史回测分母中删除。
+
+阈值来自历史样本探索，未在新一日独立验证。当天只有一个站时，先报告该站同口径的读数。检查另一种口径前，先读[报价来源分工](price-sources.md)，把平台估价、算力租赁和实物显卡区分开。
