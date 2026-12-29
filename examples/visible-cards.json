@@ -1,0 +1,54 @@
+[
+  {
+    "platform": "jd",
+    "shop": "合成示例甲店",
+    "title": "RTX 5060 Ti 战斧 DUO 16G/8G 显卡 U DUO OC 8GB",
+    "spec": "多种规格",
+    "terms": "展示价",
+    "price_fen": 311100,
+    "observed": "2026-11-05T10:13:00+08:00",
+    "hold": [
+      "multiple_options"
+    ]
+  },
+  {
+    "platform": "jd",
+    "shop": "京东自营",
+    "title": "七彩虹 战斧 GeForce RTX 5060 Ti DUO 16GB 显卡",
+    "spec": "16GB · 5060件/包装单位",
+    "terms": "参考价 需京东PLUS",
+    "price_fen": 630000,
+    "observed": null,
+    "hold": []
+  },
+  {
+    "platform": "jd",
+    "shop": "京东自营",
+    "title": "七彩虹 战斧 GeForce RTX 5060 Ti DUO 16GB 显卡",
+    "spec": "16GB · 5060件/包装单位",
+    "terms": "参考价 需京东PLUS",
+    "price_fen": 630000,
+    "observed": null,
+    "hold": []
+  },
+  {
+    "platform": "jd",
+    "shop": "合成示例甲店",
+    "title": "七彩虹 战斧 GeForce RTX 5060 Ti DUO 16GB 显卡",
+    "spec": "",
+    "terms": "展示价",
+    "price_fen": 535000,
+    "observed": "2026-11-05T10:13:00+08:00",
+    "hold": []
+  },
+  {
+    "platform": "tb",
+    "shop": "合成示例乙店",
+    "title": "七彩虹 战斧 GeForce RTX 5060 Ti DUO 16GB 显卡",
+    "spec": "",
+    "terms": "展示价",
+    "price_fen": 513000,
+    "observed": "2026-11-04T22:33:00+08:00",
+    "hold": []
+  }
+]

@@ -1,0 +1,14 @@
+{
+  "model": "RTX 5060 Ti",
+  "capacity": "16G",
+  "require": [
+    "七彩虹",
+    "战斧",
+    "DUO"
+  ],
+  "exclude": [
+    "OC",
+    "ULTRA",
+    "豪华版"
+  ]
+}

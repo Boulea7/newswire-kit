@@ -10,6 +10,7 @@ import re
 import unicodedata
 from urllib.parse import parse_qsl, urlsplit
 
+from . import memory_pair
 from .display_cards import instant, need, read_manifest, report, unique
 
 # Deliberately narrow grammar. Unknown catalogue families and incomplete keywords go to a human.
@@ -134,6 +135,7 @@ def shortlist(pages, limit=3, prior=None):
     if prior is not None:
         watch, moved = watch_rows(prior, data, min(instant(p["received"]) for p in pages))
     targets = [target(p["url"]) for p in pages]
+    kits = [memory_pair.filters(p["url"]) for p in pages]
     per_model = defaultdict(list)
     statuses = Counter()
     audits = []
@@ -144,10 +146,29 @@ def shortlist(pages, limit=3, prior=None):
     for row in data["rows"]:
         wanted = {targets[i] for i, _ in row["appearances"]} - {None}
         key = next(iter(wanted)) if len(wanted) == 1 else None
-        if not key:
+        selectors = {kits[i] for i, _ in row["appearances"]}
+        size = None
+        if selectors != {None}:
+            body = norm(row["title"] + " " + row["spec"])
+            pair, flags = memory_pair.match(selectors, body)
+            flags.update(row["hold"])
+            if STOP.search(body):
+                flags.add("other_product_or_condition")
+            if OFFER.search(body):
+                flags.add("promotion_conditions")
+            if CHOICE.search(re.sub(r"MT/S(?![A-Z])", "MT", body)):
+                flags.add("assortment")
+            problems = sorted(flags)
+            if pair:
+                name, size = pair
+        elif not key:
             problems = ["cross_query" if wanted else "unsupported_search"]
         else:
+            name = key[1]
             problems = checks(key, row)
+            capacity = UNITS.search(norm(row["title"] + " " + row["spec"]))
+            size = "".join(capacity.groups()) if capacity and key[0] != "cpu" else None
+        if selectors != {None} or key:
             amounts = descriptions[norm(row["title"]), norm(row["spec"])]
             if amounts and 4 * max(amounts) >= 5 * min(amounts):
                 # This trigger only requests a variant check. It does not assert an incorrect price.
@@ -158,9 +179,7 @@ def shortlist(pages, limit=3, prior=None):
         if problems:
             audits.append(note)
             continue
-        capacity = UNITS.search(norm(row["title"] + " " + row["spec"]))
-        size = "".join(capacity.groups()) if capacity and key[0] != "cpu" else None
-        per_model[key[1]].append(dict(platform=row["platform"], capacity_hint=size,
+        per_model[name].append(dict(platform=row["platform"], capacity_hint=size,
                                       moved=identity(row) in moved, observed=row["observed"],
                                       display_fen=row["price_fen"], refs=note["refs"]))
     # Prefer recency then source order. Spread attention across platforms and capacities before taking duplicates.

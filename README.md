@@ -50,7 +50,7 @@ The loopback feed server is documented in [`docs/serve.md`](docs/serve.md). It i
 
 [常规栏目巡查](docs/channel-news.md)用少量正文预算追踪供货、改版和售后。给盲评编辑导出截稿前封存的材料，事后追查另存。
 
-[比价页和厂商料号复核](docs/display-cards.md)把待确认规格、跨日标价和同店冲突分开记录。盒装与散片可能共用处理器规格代码。厂商料号与电商 SKU 须分别核对。
+[比价页和厂商料号复核](docs/display-cards.md)把待确认规格、跨日标价和同店冲突分开记录。[检查显卡后缀和内存套条](docs/display-cards.md#内存套条和显卡后缀)时，先试合成示例，再按行号回看标价。盒装与散片可能共用处理器规格代码。厂商料号与电商 SKU 须分别核对。
 
 有前后两日成对的粉象公开快照时，按[展示报价跨日对照](docs/public-offers.md#跨日对照)核实每个规格的样本数、最低价和中位数变化。新增一行更低的报价不代表原店降价。
 
