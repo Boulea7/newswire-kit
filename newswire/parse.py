@@ -108,13 +108,17 @@ class _Tree(ET.TreeBuilder):
         return super().end(tag)
 
 
-def _xml(kind, text):
+def _xml_root(text):
     if "\x00" in text:
         raise ValueError("expected UTF-8 XML")
     try:
-        root = ET.fromstring(text.lstrip(" \r\n\t"), parser=ET.XMLParser(target=_Tree()))
+        return ET.fromstring(text.lstrip(" \r\n\t"), parser=ET.XMLParser(target=_Tree()))
     except ET.ParseError as exc:
         raise ValueError("invalid XML") from exc
+
+
+def _xml(kind, text):
+    root = _xml_root(text)
     if kind == "rss" and root.tag == "rss" and len(root.findall("channel")) == 1:
         return root.findall("channel/item")
     if kind == "rss" and root.tag == _RDF + "RDF" and len(root.findall(_RSS1 + "channel")) == 1:

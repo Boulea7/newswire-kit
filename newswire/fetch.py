@@ -38,13 +38,17 @@ def _target(url):
     host = parts.hostname or ""
     port = parts.port if parts.port is not None else 443
     labels = host.split(".")
+    # Two public computer-hardware categories on the publisher's advertised RSS endpoint.
+    category_feed = (host == "rss.mydrivers.com" and port == 443 and parts.path == "/Rss.aspx"
+                     and parts.query in ("cid=2", "cid=10"))
     if (parts.scheme != "https" or port not in (443, 9443)
             or parts.netloc.lower() not in (host, f"{host}:{port}")
             or len(host) > 253 or len(labels) < 2 or not labels[-1].isalpha()
             or labels[-1] in {"localhost", "local", "internal", "lan", "home", "onion", "arpa", "corp", "test", "invalid", "localdomain"}
             or not all(_label.fullmatch(label) for label in labels)
             or not re.fullmatch(r"[/A-Za-z0-9._~-]*", parts.path)
-            or (parts.query and not all(_query.fullmatch(q) for q in parts.query.split("&")))):
+            or (parts.query and not category_feed
+                and not all(_query.fullmatch(q) for q in parts.query.split("&")))):
         raise FetchError("unsupported public feed URL")
     return host, port, (parts.path or "/") + ("?" + parts.query if parts.query else "")
 

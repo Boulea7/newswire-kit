@@ -8,6 +8,11 @@
 | 第一财经 | `www.yicai.com/news/数字.html` | 标题和稿头时钟 |
 | CFM 闪存市场 | `www.chinaflashmarket.com/a/数字` | 标题和稿头时间栏 |
 | The Elec 英文版 | `www.thelec.net/news/articleView.html?idxno=数字` | 页头标题、指定正文区和带时区的发布日期 |
+| 快科技 | `news.mydrivers.com/1/数字/数字.htm` | 新闻标题、稿头时间、网页内日期字段，另需独立的带时区回执 |
+| ComputerBase | `www.computerbase.de/news/栏目/稿件.编号/` | 规范链接、标题、结构化数据、带偏移的时间及柏林本地显示 |
+| Hardwareluxx | `www.hardwareluxx.de/index.php/news/hardware/栏目/稿件.html` | 双行标题、规范链接、结构化数据及柏林本地时间 |
+
+德语站点需要系统提供 Europe/Berlin 时区数据。页面标题、结构化标题或订阅中的标题出现实质差异时须复核。对快科技的[无时区原始 RSS](hardware-rss.md)，另用只核对收到时间的读取命令。
 
 同一站点可能有其他版式。前三站可见时间按北京时间核对。如果页面只显示到分钟，秒数沿用带时区的独立订阅记录，输出标为 `feed+local_minute`。页面显示到秒时输出 `feed+local_second`。The Elec 的页面时间必须带偏移且与订阅时间指向同一时刻，输出 `explicit`。
 
@@ -59,6 +64,35 @@ python3 -B -m newswire.article_cli --root "$work" --evidence feed.ndjson \
 这段命令使用首轮命中稿件的目录、文件名、编号、实际取得时间、截稿时间和原始 HTML 的 SHA-256。只能核对单篇。示例演练稿仅有两段，没有后续段落。若文件内容变了，返回 `different_html_snapshot`。没有更多候选时返回 `no_more_context`。
 
 即使两轮都取到材料，也不能推断覆盖整篇文章。对多主体长文，优先检查首轮中没讲清的订单范围、量产阶段、实物交付、报价适用条件和预测前提。仍不清楚就回看原件。
+
+## 核对摘记里的数字
+
+在上面的演练目录中生成一条独立测试稿。首轮和补读都由程序在本地重新执行，输入中的摘要值必须对应真实存档。下面构造的样本用来演示同时出现两种性能指标时，怎样找回被省略的一项。
+
+```sh
+python3 -B - "$work" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+job = json.loads((root / "jobs.ndjson").read_text())
+sample = (root / "a.html").read_text().replace(
+    "</div>", "<p>在演练样品的同一次测试里，输入速度为对照机的四倍，生成速度为1.6倍。</p></div>")
+raw = sample.encode()
+(root / "comparison.html").write_bytes(raw)
+job.update(html="comparison.html", note="演练样品输入速度为对照机的4倍。",
+           sha256=hashlib.sha256(raw).hexdigest())
+(root / "review.ndjson").write_text(json.dumps(job) + "\n")
+PY
+python3 -B -m newswire.article_cli --root "$work" --wire --check-figures \
+  --evidence feed.ndjson --batch review.ndjson --cutoff 2026-01-03T11:40:00+08:00
+```
+
+检查输出中的 `other_in_paragraph`，应有 `1.6倍`。在输入目录中的原始 HTML 上按 `start` 和 `end` 取回原段。`--check-figures` 只接收批文件，每行恰好需要 `id`、`html`、`observed_at`、`sha256`、`note`。摘记应是公开、单行的短文本，不含个人信息，最多 1500 个字符。
+
+- `checked` 表示通过文件和时间核验并执行了数字查找。失败行不会带回数字。退出码 1 表示有行无法检查，退出码 0 也不证明观点正确。
+- `review` 只提示同段数值中可能还有哪些值得核实。例如带宽和容量可以同段出现，两者不可互换。相同数字在不同型号中可能有不同含义。不要把提示直接补写成事实。
+- `not_located` 表示能识别出单位，但在这两轮摘录中没有定位到的摘记数值。整篇文章可能另有说明。没有共同数值时 `has_numeric_overlap` 为假。空列表也可能是因为数字或单位未识别。
+- 工具区分 GB 和 Gb、速率和容量、正负号，并识别部分中文倍数与德文小数。数值范围、图表、币种换算、复杂中文数字、千位分隔、约数、单位省略和上下段条件仍需主编核查。
 
 ## 交给编辑
 

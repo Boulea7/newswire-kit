@@ -1,0 +1,287 @@
+"""Capture a hardware RSS issue once. Read titles or short comparisons from its saved paragraphs."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import re
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import article, fetch, measure_review, parse, wire_page
+from .article_cli import _read
+from .files import decode
+from .ledger import compact
+from .model import parse_time
+
+_HOST = "rss.mydrivers.com"
+_FEEDS = {
+    "parts": ("快科技资讯_电脑配件", "https://rss.mydrivers.com/Rss.aspx?cid=2"),
+    "pc": ("快科技资讯_品牌整机", "https://rss.mydrivers.com/Rss.aspx?cid=10"),
+}
+_ARTICLE = re.compile(r"https://news\.mydrivers\.com/1/[0-9]{1,8}/[0-9]{1,12}\.htm")
+
+
+def _stamp():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _text(node, tag):
+    children = node.findall(tag)
+    if len(children) != 1 or len(children[0]) or not children[0].text:
+        raise ValueError("missing or ambiguous field")
+    return children[0].text
+
+
+def _entry(node):
+    url = _text(node, "link").strip()
+    if not _ARTICLE.fullmatch(url) or _text(node, "guid").strip() != url:
+        raise ValueError("unexpected article")
+    title = " ".join(_text(node, "title").split())
+    if not 1 <= len(title) <= 300 or not article._safe(title) or article._GATE.search(title):
+        raise ValueError("unsafe title")
+    wall = _text(node, "pubDate").strip()
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}", wall):
+        raise ValueError("unexpected publication field")
+    datetime.strptime(wall, "%Y-%m-%d %H:%M:%S")
+    html = _text(node, "description")
+    if len(html) > 200_000:
+        raise ValueError("oversized article")
+    key = _sha(compact([url, title, wall, html]).encode())[:20]
+    return dict(id=key, url=url, title=title, wall=wall, html=html)
+
+
+def _items(data, channel):
+    if type(data) is not bytes or not 1 <= len(data) <= 4_000_000:
+        raise ValueError("invalid size")
+    root = parse._xml_root(data.decode("utf-8-sig"))
+    channels = root.findall("channel")
+    if root.tag != "rss" or len(channels) != 1:
+        raise ValueError("expected a single RSS channel")
+    feed = channels[0]
+    if (_text(feed, "title").strip() != _FEEDS[channel][0]
+            or _text(feed, "link").strip() != "https://news.mydrivers.com"):
+        raise ValueError("wrong feed")
+    entries = feed.findall("item")
+    if not 1 <= len(entries) <= 300:
+        raise ValueError("unexpected item count")
+    rows = []
+    for item in entries:
+        try:
+            rows.append(_entry(item))
+        except (ValueError, OverflowError):
+            continue
+    if not rows or len({x["url"] for x in rows}) != len(rows):
+        raise ValueError("empty or ambiguous article set")
+    return rows, len(entries) - len(rows)
+
+
+def capture(channel, destination, approve_host=None):
+    """Only fetch one of two publisher-advertised XML endpoints. Never follow article links."""
+    if channel not in _FEEDS or approve_host not in (None, _HOST):
+        raise ValueError("unsupported source")
+    folder = Path(destination)
+    folder.mkdir(mode=0o700, parents=False, exist_ok=False)
+    url = _FEEDS[channel][1]
+    allowed = frozenset({_HOST}) if approve_host == _HOST else frozenset()
+    info = dict(channel=channel, url=url, started=_stamp(), ok=False)
+    try:
+        data, meta = fetch.fetch(url, trusted_hosts=allowed)
+        info.update(observed=_stamp(), status=meta["status"])
+        if meta["status"] != 200:
+            raise ValueError("no new response body")
+        rows, dropped = _items(data, channel)
+        with (folder / "feed.xml").open("xb") as stream:
+            stream.write(data)
+        info.update(sha256=_sha(data), items=len(rows), skipped=dropped, ok=True)
+    except fetch.FetchError as exc:
+        info.update(status=exc.status, retry_after=exc.retry_after, error="fetch_failed")
+    except (ValueError, OverflowError, RecursionError, AssertionError):
+        info.update(error="wrong_or_unreadable_feed")
+    info.update(available=_stamp())
+    with (folder / "receipt.json").open("x", encoding="utf-8") as stream:
+        stream.write(compact(info) + "\n")
+    return info
+
+
+def _open(path, stop):
+    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        note = decode(_read(directory, "receipt.json", ".json").decode())
+        if not isinstance(note, dict) or note.get("ok") is not True or note.get("status") != 200:
+            raise ValueError("invalid receipt")
+        channel = note.get("channel")
+        if not isinstance(channel, str) or channel not in _FEEDS or note.get("url") != _FEEDS[channel][1]:
+            raise ValueError("invalid channel")
+        start, seen, ready = (parse_time(note.get(k)) for k in ("started", "observed", "available"))
+        if not start <= seen <= ready < stop:
+            raise ValueError("receipt outside cutoff")
+        data = _read(directory, "feed.xml", ".xml")
+    finally:
+        os.close(directory)
+    if _sha(data) != note.get("sha256"):
+        raise ValueError("saved feed changed")
+    rows, dropped = _items(data, channel)
+    if note.get("items") != len(rows) or note.get("skipped") != dropped:
+        raise ValueError("invalid item counts")
+    return note, rows
+
+
+def _next_passage(title, passages, choice):
+    """Point to missing evidence without replacing a qualifier in the short read."""
+    seen = {p["start"] for p in choice}
+    keys = measure_review.measures(title)
+    groups = set(keys.values())
+    present, paired = set(), set()
+    ranked = []
+    for index, p in enumerate(passages):
+        values = measure_review.measures(p["text"])
+        supports = values.keys() & keys.keys()
+        peer = {keys[x] for x in supports} & {g for k, g in values.items() if k not in keys}
+        if p["start"] in seen:
+            present.update(supports)
+            paired.update(peer)
+        else:
+            ranked.append((index, supports, peer, values))
+
+    def rank(row):
+        index, supports, peer, values = row
+        score = 10 * len(supports - present) + 5 * len((peer & groups) - paired)
+        # Catch test matrices where a headline offers no numbers for the workload itself.
+        if (sum(k == "rate" for k in values.values()) >= 3
+                and re.search("实测|测试|演示|性能|输入|读取|生成|推理", passages[index]["text"])):
+            score += 2
+        return score, -index
+
+    if not ranked:
+        return None
+    best = max(ranked, key=rank)
+    return best[0] if rank(best)[0] else None
+
+
+def _detail(row, note, follow=False):
+    # Offsets refer to the XML-decoded description as UTF-8, not the XML transport.
+    page = wire_page._Wire(row["html"], wire_page._DRIVE)
+    scope = article._Scope("description")
+    page.stack[0].scope = scope
+    page.feed(page.source)
+    page.close()
+    if (page.blocked or page.scopes or page.bodies or page.labels or len(page.stack) != 1
+            or page.readings["heading"] or not 1 <= len(scope.passages) <= 500):
+        raise ValueError("unclear paragraph boundaries")
+    page.readings["heading"] = [row["title"]]
+    choice = wire_page._context(page, scope, row["url"])
+    if not choice:
+        raise ValueError("no usable paragraphs")
+    # One linear pass over the description converts character offsets to UTF-8.
+    passages, pos, offset = [], 0, 0
+    for start, end, text in scope.passages:
+        if not pos <= start < end:
+            raise ValueError("overlapping paragraphs")
+        left = offset + len(page.source[pos:start].encode())
+        offset = left + len(page.source[start:end].encode())
+        pos = end
+        passages.append(dict(start=left, end=offset, text=text))
+    extra = _next_passage(row["title"], passages, choice)
+    if follow and (extra is None or note is not None):
+        raise ValueError("no supplementary passage or conflicting options")
+    if follow:
+        choice = [passages[extra]]
+    if note is not None and (not isinstance(note, str) or not 1 <= len(note) <= 1500
+                            or not note.strip() or not article._safe(note)):
+        raise ValueError("invalid note")
+    out = dict(id=row["id"], url=row["url"], title=row["title"], publisher_wall=row["wall"],
+               description_sha256=_sha(row["html"].encode()), eligible_paragraphs=len(passages),
+               offsets="description_utf8", read="note" if note is not None else "follow" if follow else "first",
+               has_follow=extra is not None and not follow and note is None)
+    if note is not None:
+        audit = measure_review.compare(note, passages)
+        out["figures"] = audit
+        flagged = {r["start"] for r in audit["review"]}
+        if flagged:
+            priority = [p for p in passages if p["start"] in flagged]
+            picked = []
+            remaining = 900
+            for item in priority + choice:
+                if len(picked) == 3:
+                    break
+                if item["start"] not in {x["start"] for x in picked} and len(item["text"]) <= remaining:
+                    picked.append(item)
+                    remaining -= len(item["text"])
+            choice = picked
+    out["excerpt"] = [{k: p[k] for k in ("start", "end", "text")} for p in choice]
+    return out
+
+
+def inspect(path, cutoff, *, previous=None, show=None, note=None, term=None, follow=False):
+    stop = parse_time(cutoff)
+    receipt, rows = _open(path, stop)
+    meta = dict(channel=receipt["channel"], cutoff=cutoff, sha256=receipt["sha256"],
+                observed=receipt["observed"], available=receipt["available"],
+                verified_publish_time=False, scope="receipt_only", items=len(rows),
+                skipped=receipt["skipped"])
+    if show is not None:
+        if term is not None or previous is not None:
+            raise ValueError("show only accepts an article ID and optional note")
+        selection = [q for q in rows if q["id"] == show]
+        if len(selection) != 1:
+            raise ValueError("missing article ID")
+        return dict(meta, **_detail(selection[0], note, follow))
+    if note is not None or follow or (term is not None and (not term.strip() or len(term) > 120)):
+        raise ValueError("invalid search")
+    before = {}
+    if previous is not None:
+        prior, old = _open(previous, parse_time(receipt["started"]))
+        if prior["channel"] != receipt["channel"]:
+            raise ValueError("two different channels")
+        before = {q["url"]: q["id"] for q in old}
+        meta.update(previous=prior["sha256"], prior_items=len(old))
+    counts = Counter()
+    out = []
+    for row in rows:
+        key = before.get(row["url"])
+        state = "listed" if previous is None else (
+            "appeared" if key is None else "same" if key == row["id"] else "revised"
+        )
+        counts[state] += 1
+        if state == "same" or (term and term.casefold() not in row["title"].casefold()):
+            continue
+        out.append([row["id"], state, row["title"]])
+    return dict(meta, counts=counts, index=out)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    cmd = parser.add_subparsers(dest="command", required=True)
+    get = cmd.add_parser("capture", allow_abbrev=False)
+    get.add_argument("channel", choices=sorted(_FEEDS))
+    get.add_argument("destination", help="new directory under a trusted existing parent")
+    get.add_argument("--approve-host", choices=[_HOST], help="explicitly approve the publisher's RSS host")
+    view = cmd.add_parser("inspect", allow_abbrev=False)
+    view.add_argument("snapshot")
+    view.add_argument("--cutoff", required=True)
+    view.add_argument("--previous", help="prior snapshot of this channel, to skip unchanged items")
+    view.add_argument("--term", help="literal title filter")
+    view.add_argument("--show", help="open one exact story ID")
+    view.add_argument("--note", help="short editorial draft without sensitive information")
+    view.add_argument("--follow", action="store_true", help="one extra measurement passage after --show")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "capture":
+            result = capture(args.channel, args.destination, args.approve_host)
+            print(compact(result))
+            return int(not result["ok"])
+        print(compact(inspect(args.snapshot, args.cutoff, previous=args.previous,
+                              show=args.show, term=args.term, note=args.note, follow=args.follow)))
+        return 0
+    except (OSError, ValueError, OverflowError, RecursionError, AssertionError):
+        parser.error("verify the saved snapshot, article ID, clock order and file paths")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

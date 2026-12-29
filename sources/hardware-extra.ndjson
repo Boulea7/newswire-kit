@@ -1,4 +1,6 @@
-{"id":"hardwareluxx","desk":"hardware","topic":"gpu","origin":"report","family":"hardwareluxx","kind":"rss","url":"https://www.hardwareluxx.de/index.php/news.feed?type=rss"}
+{"id":"hardwareluxx","desk":"hardware","topic":"gpu","origin":"report","family":"hardwareluxx","kind":"rss","url":"https://www.hardwareluxx.de/hwl.feed"}
+{"id":"mydrivers-parts","desk":"hardware","topic":"parts","origin":"report","family":"mydrivers","kind":"rss","url":"https://rss.mydrivers.com/Rss.aspx?cid=2","note":"电脑配件，站内时间缺时区，核对同场演示与实测的区别"}
+{"id":"mydrivers-pc","desk":"hardware","topic":"pc","origin":"report","family":"mydrivers","kind":"rss","url":"https://rss.mydrivers.com/Rss.aspx?cid=10","note":"品牌整机，标称价不能代替结算价，时间待交叉核对"}
 {"id":"phoronix","desk":"hardware","topic":"drivers","origin":"report","family":"phoronix","kind":"rss","url":"https://www.phoronix.com/rss.php"}
 {"id":"servethehome","desk":"hardware","topic":"boards","origin":"report","family":"servethehome","kind":"rss","url":"https://www.servethehome.com/feed/"}
 {"id":"framework-forum","desk":"hardware","topic":"community","origin":"community","family":"framework","kind":"rss","url":"https://community.frame.work/latest.rss"}

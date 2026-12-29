@@ -5,12 +5,21 @@ from __future__ import annotations
 import re
 from datetime import timedelta, timezone
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import article
+from .measure_review import density
 from .model import parse_time, public_url
 
 _CST = timezone(timedelta(hours=8))
+_BASE = "www.computerbase.de"
+_LUX = "www.hardwareluxx.de"
+_DRIVE = "news.mydrivers.com"
+_EU = {_BASE, _LUX}
 _ROUTES = {
+    _BASE: r"/news/(?:[a-z0-9-]+/){1,5}[a-z0-9-]+\.[0-9]{1,12}/",
+    _LUX: r"/index\.php/news/hardware/[a-z0-9-]+/[0-9]{1,12}-[a-z0-9-]+\.html",
+    _DRIVE: r"/1/[0-9]{1,8}/[0-9]{1,12}\.htm",
     "www.cls.cn": r"/detail/[0-9]{1,15}",
     "www.yicai.com": r"/news/[0-9]{1,15}\.html",
     "www.chinaflashmarket.com": r"/a/[0-9]{1,15}",
@@ -27,6 +36,19 @@ _CLOCK_KEYS = (("datePublished", "published"), ("dateModified", "modified"))
 
 def _field(host, tag, a):
     classes = set(a.get("class", "").split())
+    if host == _DRIVE and tag == "div":
+        if "news_bt" in classes and a.get("id") == "thread_subject":
+            return "heading"
+        if "news_bt1_left" in classes:
+            return "wall"
+        if "news_info" in classes:
+            return "body"
+    if host == _BASE and tag == "div" and "article-view__content" in classes:
+        return "body"
+    if host == _LUX and tag == "div" and "maincontent" in classes and a.get("id") == "maincontent":
+        return "body"
+    if host in _EU and tag == "time" and (host == _LUX or "article-view__date" in classes):
+        return "wall"
     if host == "www.cls.cn":
         if tag == "div" and {"f-s-40", "l-h-125", "f-w-b"} <= classes:
             return "heading"
@@ -52,7 +74,7 @@ def _field(host, tag, a):
             return "wall"
         if tag == "div" and "text-div" in classes:
             return "body"
-    elif tag == "article" and a.get("id") == "article-view-content-div":
+    elif host == "www.thelec.net" and tag == "article" and a.get("id") == "article-view-content-div":
         return "body"
     return None
 
@@ -69,11 +91,18 @@ class _Wire(article._Page):
         self.bodies = []
         self.briefs = []
         self.open_body = None
+        self.datetimes = []
+        self.lux_heads = 0
+        self.readings["title_line"] = []
 
     def _passage_length(self, text):
         return super()._passage_length(text) or (4 <= len(text) < 16 and bool(_BOUNDARY.search(text)))
 
     def handle_starttag(self, tag, attrs):
+        # This site's main column wraps everything, including ads. Keep the normal
+        # filters on the actual ad slots, on hidden content, and on every other host.
+        if self.host == _LUX and tag == "main" and attrs == [("class", "over-ad")]:
+            attrs = []
         super().handle_starttag(tag, attrs)
         a = {k: v or "" for k, v in attrs}
         if tag == "link" and "canonical" in a.get("rel", "").lower().split():
@@ -81,7 +110,18 @@ class _Wire(article._Page):
         if tag in article._VOID:
             return
         frame = self.stack[-1]
+        if self.host == _BASE and (
+            "embed-consent" in a.get("class", "") or
+            {"embed", "twitter-tweet", "video-player"} & set(a.get("class", "").split())
+        ):
+            frame.skip = True
         field = _field(self.host, tag, a)
+        if self.host == _LUX and not frame.skip:
+            if tag == "h1":
+                self.lux_heads += 1
+            # The headline consists of two consecutive lines within one H1.
+            if tag == "p" and self.stack[-2].tag == "h1":
+                field = "title_line"
         if _LOCK.search(a.get("class", "")) or _LOCK.search(a.get("id", "")):
             frame.skip = True
             if field or any(frame.scope is scope for scope in self.bodies):
@@ -90,6 +130,11 @@ class _Wire(article._Page):
             self.blocked = True
         if not field or frame.skip:
             return
+        if field == "wall" and self.host in _EU:
+            self.datetimes.append(a.get("datetime"))
+            if self.host == _LUX and self.capture is self.stack[-2] and self.capture.tag == "p":
+                self.capture.parts = None
+                self.capture = None
         if field == "brief":
             self.briefs.append(frame)
         if field == "body":
@@ -125,8 +170,36 @@ class _Wire(article._Page):
                     else:
                         if field == "wall" and self.host == "www.cls.cn":
                             text = re.sub(r"^([0-9]{4})年([0-9]{2})月([0-9]{2})日 ", r"\1-\2-\3 ", text)
+                        if field == "wall" and self.host == _DRIVE:
+                            text = re.split(r"\s+出处[：:]", text, maxsplit=1)[0]
                         self.readings[field].append(text)
         super().handle_endtag(tag)
+
+
+def _berlin_clock(page, feed):
+    """The feed, the structured article, and the displayed time must all agree."""
+    if len(page.datetimes) != 1 or parse_time(page.datetimes[0]) != feed:
+        raise ValueError
+    if len(page.nodes) != 1 or parse_time(page.nodes[0].get("datePublished")) != feed:
+        raise ValueError
+    try:
+        local = ZoneInfo("Europe/Berlin")
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError from exc
+    readings = page.readings["wall"]
+    if len(readings) != 1:
+        raise ValueError
+    wall = feed.astimezone(local)
+    if page.host == _BASE:
+        expected = wall.strftime("%d.%m.%Y %H:%M Uhr")
+        if wall.hour < 10 and readings[0] == wall.strftime("%d.%m.%Y ") + str(wall.hour) + wall.strftime(":%M Uhr"):
+            return local
+    else:
+        weekday = "Montag Dienstag Mittwoch Donnerstag Freitag Samstag Sonntag".split()[wall.weekday()]
+        expected = weekday + wall.strftime(", %d.%m.%Y um %H:%M Uhr")
+    if readings[0] != expected:
+        raise ValueError
+    return local
 
 
 def _times(page, feed, heading):
@@ -141,7 +214,10 @@ def _times(page, feed, heading):
             if src in node:
                 page.times[dest].append(node[src])
     precision = "explicit"
-    if page.host != "www.thelec.net":
+    local = timezone(timedelta(hours=9)) if page.host == "www.thelec.net" else _CST
+    if page.host in _EU:
+        local = _berlin_clock(page, feed)
+    elif page.host != "www.thelec.net":
         readings = [
             t for t in page.readings["wall"] if re.search(r"[0-9]{4}[-./年]|[0-9]{1,2}:[0-9]{2}", t)
         ]
@@ -152,10 +228,17 @@ def _times(page, feed, heading):
         visible = match[1] + " " + match[2]
         if feed.astimezone(_CST).strftime("%Y-%m-%d %H:%M:%S")[: len(visible)] != visible:
             raise ValueError
+        if page.host == _DRIVE:
+            # No script is evaluated. A second, disagreeing page clock is a reason to stop.
+            stamps = re.findall(
+                r"""\bg_PostDateStr\s*=\s*new\s+Date\(['"]([0-9: -]{19})(?:\.000)?['"]\)""",
+                page.source,
+            )
+            if stamps != [visible]:
+                raise ValueError
         precision = "feed+local_minute" if len(match[2]) == 5 else "feed+local_second"
         page.times["published"].append(feed.isoformat())
     # Date-only metadata is a local calendar constraint. It is never an instant.
-    local = timezone(timedelta(hours=9)) if page.host == "www.thelec.net" else _CST
     for values in page.times.values():
         for i, value in enumerate(values):
             if isinstance(value, str) and len(value) > 10:
@@ -216,6 +299,36 @@ _FORWARD = re.compile(
 )
 
 
+# A later revision can invalidate the headline even when it contains no figures.
+_REVISION = re.compile(
+    r"(?:公告|声明|预告|条款|措辞|文案|标题|指引|网页|原文|说法|表述).{0,20}"
+    r"(?:修改|改为|改成|更正|撤回|删去|删除|修订|撤下|替换)|"
+    r"(?:更正|收回|修改|撤回|删除|撤下|修订|改口).{0,18}(?:预告|公告|条款|措辞|原文|说法|表述)|"
+    r"\b(?:retracted|corrected|withdrew|walked back|quietly removed|revised (?:the )?wording)\b",
+    re.IGNORECASE,
+)
+_PROCESS = re.compile(
+    r"(?:尚需|仍需|尚待|待获|须经|有待|仍待|待经|未获|将签署|拟签署).{0,30}"
+    r"(?:批准|审批|备案|审议|表决|核准|签署|立法|法案|许可|认证)|"
+    r"(?:法案|议案|立法|条例).{0,16}(?:待签|将签|尚未生效|尚待)|"
+    r"\b(?:awaiting|pending|subject to|requires?)\s+(?:\w+ ){0,3}(?:approval|signature|clearance)\b",
+    re.IGNORECASE,
+)
+_SCOPE = re.compile(
+    r"测算|假设|设定情景|据.{0,8}报道|据.{0,8}估计|口径|合计|总体|整体|"
+    r"\b(?:scenario|assumption|overall|according to|reportedly)\b", re.IGNORECASE
+)
+
+
+def _status_weight(text, shared):
+    shared = shared - {"公司", "董事", "公告", "声明", "集团", "消息", "the", "of", "a", "an", "to"}
+    if shared and _REVISION.search(text):
+        return 26
+    if shared and _PROCESS.search(text):
+        return 22
+    return 0
+
+
 def _quantities(text):
     return {re.sub(r"\s+", "", part) for part in _MEASURE.findall(text)}
 
@@ -228,6 +341,13 @@ def _words(text):
         else:
             words.update(token[i : i + 2] for i in range(len(token) - 1))
     return words
+
+
+def _comparison(page, text):
+    if page.host not in {_BASE, _LUX, _DRIVE}:
+        return 0
+    count = density(text, comma_decimal=page.host in _EU)
+    return max(0, count - 1) * 8
 
 
 def _context(page, scope, url):
@@ -253,19 +373,21 @@ def _context(page, scope, url):
         seen.add(identity)
         words = _words(text)
         alignment = min(5, len(topic & words)) * 2 + min(3, len(anchors & words))
-        if claims and len(topic & words) >= 2 and claims & _quantities(text):
-            alignment += 5 + 7 * bool(_ACTION.search(text))
+        alignment += _status_weight(text, topic & words)
+        support = claims & _quantities(text) if len(topic & words) >= 2 else set()
         boundary = min(2, len(set(_BOUNDARY.findall(text))))
         stage = min(3, len(set(_STAGE.findall(text))))
         contrast = bool(_CONTRAST.search(text))
         qualification = 13 * boundary + 3 * stage + 4 * contrast
         facts = min(6, article._score(text))
-        options.append((passage, words, qualification, alignment, facts))
+        options.append((passage, words, qualification, alignment, facts, support))
 
     used = _words(lead[2])
 
     def score(candidate):
-        p, words, qualification, alignment, facts = candidate
+        p, words, qualification, alignment, facts, support = candidate
+        if support & claims:
+            alignment += 12 + 7 * bool(_ACTION.search(p[2]) or _SCOPE.search(p[2]))
         overlap = len(used & words) / max(1, len(words))
         # Similar wording is a cost, not a ban. A single number can be a price correction.
         repeat = 16 if overlap > 0.78 else 0
@@ -279,6 +401,7 @@ def _context(page, scope, url):
         selected.append(passage)
         remaining -= len(passage[2])
         used |= words
+        claims.difference_update(best[-1])
         options = [q for q in options if q is not best and len(q[0][2]) <= remaining]
     return article._pick(page.source, selected, url)
 
@@ -298,11 +421,13 @@ def _second_read(page, chosen, url):
         boundary = min(2, len(set(_BOUNDARY.findall(text))))
         contrast = bool(_CONTRAST.search(text))
         subject = len(_words(text) & topic)
-        if not (boundary or contrast or evidence or subject >= 3):
+        comparison = _comparison(page, text)
+        status = _status_weight(text, topic & _words(text))
+        if not (status or boundary or contrast or evidence or subject >= 3 or comparison):
             continue
         transitions = bool(_FORWARD.search(text)) and bool(_quantities(text))
-        priority = min(subject, 8) * 3 + boundary * 10 + evidence * 2 + 3 * contrast
-        priority += 8 * transitions + 4 * bool(_ACTION.search(text))
+        priority = status + min(subject, 8) * 3 + boundary * 10 + evidence * 2 + 3 * contrast
+        priority += 8 * transitions + 4 * bool(_ACTION.search(text)) + comparison * 2
         choices.append((entry, subject + 5 * transitions, priority))
     selected = []
     left = 900
@@ -316,6 +441,14 @@ def _second_read(page, chosen, url):
         if len(selected) == 3:
             break
     return len(choices), article._pick(page.source, selected, url)
+
+
+def _display_title(host, value):
+    # Verify the original title including discretionary hyphens. Only the presentation
+    # and safety checks use the joined form of a long German word.
+    if host in _EU:
+        return re.sub(r"(?<=[A-Za-zÄÖÜäöüß]{3})\u00ad(?=[A-Za-zÄÖÜäöüß]{3})", "", value)
+    return value
 
 
 def parse(
@@ -341,7 +474,8 @@ def parse(
             or len(body) > 4_000_000
             or not isinstance(title, str)
             or not 1 <= len(title) <= 300
-            or not article._safe(title)
+            or not article._safe(_display_title(host, title))
+            or article._GATE.search(_display_title(host, title))
             or not article._key(title)
         ):
             return out
@@ -354,6 +488,7 @@ def parse(
         return dict(out, status="blocked")
     if (
         (page.canonical and page.canonical != [url])
+        or (host in _EU and page.canonical != [url])
         or len(page.bodies) != 1
         or (page.briefs and (len(page.briefs) != 1 or page.bodies[0].tag != "brief"))
         or page.labels
@@ -361,6 +496,11 @@ def parse(
     ):
         return dict(out, status="ambiguous")
     headings = page.readings["heading"]
+    if host == _LUX:
+        lines = page.readings["title_line"]
+        if page.lux_heads != 1 or len(lines) != 2 or headings:
+            return dict(out, status="ambiguous")
+        headings.append(": ".join(lines))
     brief = bool(page.briefs)
     if brief:
         bulletin = page.bodies[0].passages[0][2]
@@ -368,11 +508,16 @@ def parse(
             headings.append(bulletin)
     if (
         len(headings) != 1
-        or not article._safe(headings[0])
+        or not article._safe(_display_title(host, headings[0]))
         or len(headings[0]) > 300
         or article._title_key(headings[0]) != article._title_key(title)
     ):
         return dict(out, status="mismatch")
+    if host in _EU and len(page.nodes) == 1:
+        node = page.nodes[0]
+        name = node.get("headline", node.get("name"))
+        if not isinstance(name, str) or article._title_key(name) != article._title_key(title):
+            return dict(out, status="metadata_title_mismatch")
     try:
         published, modified, precision = _times(page, when, headings[0])
     except PermissionError:
@@ -399,7 +544,7 @@ def parse(
         status="ok",
         read=2 if follow else 1,
         additional_candidates=count - len(extra) if follow else count,
-        title=headings[0],
+        title=_display_title(host, headings[0]),
         published=published,
         modified=modified,
         basis=precision,

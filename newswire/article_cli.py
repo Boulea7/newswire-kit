@@ -6,9 +6,10 @@ import hashlib
 import os
 import re
 import stat
+from urllib.parse import urlsplit
 
-from . import wire_page
-from .article import parse
+from . import measure_review, wire_page
+from .article import _safe, parse
 from .files import decode
 from .ledger import compact
 from .model import normalize, parse_time, public_url
@@ -160,6 +161,36 @@ def _review(root, row, index, cutoff, *, wire=False, follow=None):
     return out
 
 
+def _figures(root, row, index, cutoff):
+    """Re-read the exact article. Only the review pointers travel to the editor."""
+    out = dict(cutoff=cutoff, checked=False, reasons=[])
+    if not isinstance(row, dict) or row.keys() != {"id", "html", "observed_at", "note", "sha256"}:
+        return dict(out, reasons=["invalid_job"])
+    note, digest = row["note"], row["sha256"]
+    if not isinstance(note, str) or not 1 <= len(note) <= 1500 or not note.strip() or not _safe(note):
+        return dict(out, reasons=["invalid_note"])
+    if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
+        return dict(out, reasons=["invalid_digest"])
+    job = {k: row[k] for k in ("id", "html", "observed_at")}
+    first = _review(root, job, index, cutoff, wire=True)
+    if "id" in first:
+        out["id"] = first["id"]
+    if not first["usable_before_cutoff"]:
+        return dict(out, reasons=first["reasons"])
+    if first["sha256"] != digest:
+        return dict(out, reasons=["different_html_snapshot"])
+    excerpts = list(first["excerpt"])
+    if first["additional_candidates"]:
+        more = _review(root, job, index, cutoff, wire=True, follow=digest)
+        if not more["usable_before_cutoff"]:
+            return dict(out, reasons=more["reasons"])
+        excerpts.extend(more["excerpt"])
+    details = measure_review.compare(
+        note, excerpts, comma_decimal=urlsplit(first["url"]).netloc in wire_page._EU
+    )
+    return dict(out, checked=True, sha256=digest, paragraphs_checked=len(excerpts), **details)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--root", default=".", help="trusted directory containing all inputs")
@@ -169,6 +200,8 @@ def main(argv=None):
                         help="require a supported publisher layout and captured --evidence receipt")
     parser.add_argument("--wire-follow", metavar="SHA256",
                         help="one more extract for a single --wire job, locked to the prior HTML digest")
+    parser.add_argument("--check-figures", action="store_true",
+                        help="compare one note per saved article with numerical peers in two reads")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--batch", help="NDJSON jobs filename")
     source.add_argument("--html", help="saved HTML filename")
@@ -178,6 +211,8 @@ def main(argv=None):
     job = {k: v for k, v in vars(args).items() if k in _FIELDS and v is not None}
     if args.wire and args.evidence is None:
         parser.error("--wire requires --evidence")
+    if args.check_figures and (not args.wire or args.batch is None):
+        parser.error("--check-figures requires --wire and --batch")
     if args.wire_follow is not None and (
             not args.wire or args.batch is not None or not re.fullmatch(r"[0-9a-f]{64}", args.wire_follow)):
         parser.error("--wire-follow requires --wire, a single page and its SHA-256")
@@ -202,6 +237,11 @@ def main(argv=None):
             parser.error("invalid batch file or expected 1 to 100 jobs")
         failed = False
         for number, row in jobs:
+            if args.check_figures:
+                result = _figures(root, row, index, args.cutoff)
+                print(compact(dict(line=number, **result)))
+                failed |= not result["checked"]
+                continue
             result = _review(root, row, index, args.cutoff, wire=args.wire, follow=args.wire_follow)
             print(compact(dict(line=number, **result)))
             failed |= not result["usable_before_cutoff"]

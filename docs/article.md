@@ -1,6 +1,6 @@
 # 离线核对正文
 
-财联社、第一财经、CFM 和 The Elec 有[单独的正文与时间核对选项](wire-pages.md)，需要带时间的订阅回执。
+财联社、第一财经、CFM、The Elec、快科技、ComputerBase 和 Hardwareluxx 有[单独的正文与时间核对选项](wire-pages.md)，需要带时间的订阅回执。
 
 `newswire.article.parse(body, url=url, title=title)` 接收已取得的 UTF-8 HTML 字节、公开 HTTPS 地址和待核对标题。上限 4,000,000 字节。地址由 `model.public_url` 校验，非法时抛出 `ValueError`。不联网、不执行脚本、不读取本地时间。
 
