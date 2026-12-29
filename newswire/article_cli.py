@@ -7,6 +7,7 @@ import os
 import re
 import stat
 
+from . import wire_page
 from .article import parse
 from .files import decode
 from .ledger import compact
@@ -82,7 +83,7 @@ def _chronology(out, stop, seen):
     reasons.extend(w for w in out["warnings"] if w.startswith(("modified_", "published_")))
 
 
-def _review(root, row, index, cutoff):
+def _review(root, row, index, cutoff, *, wire=False, follow=None):
     out = dict(source="local_html", cutoff=cutoff, usable_before_cutoff=False,
                reasons=[], excerpt=[])
     reasons = out["reasons"]
@@ -104,6 +105,18 @@ def _review(root, row, index, cutoff):
             if field in row and row[field] != item[field]:
                 reasons.append(field + "_mismatch")
         row = dict(row, url=item["url"], title=item["title"])
+    if wire:
+        if index is None:
+            reasons.append("missing_feed_receipt")
+            return out
+        if item["basis"] != "explicit" or item["mode"] != "captured":
+            reasons.append("missing_captured_publication_time")
+            return out
+        observed = parse_time(item["observed"])
+        if observed >= parse_time(cutoff) or observed < parse_time(item["published"]):
+            reasons.append("feed_receipt_outside_window")
+            return out
+        out["feed_observed_at"] = item["observed"]
     try:
         url = public_url(row.get("url"))
         url.encode()
@@ -125,7 +138,15 @@ def _review(root, row, index, cutoff):
         reasons.append("invalid_html_file")
         return out
     out["sha256"] = hashlib.sha256(body).hexdigest()
-    result = parse(body, url=out["url"], title=row["title"])
+    if follow and out["sha256"] != follow:
+        reasons.append("different_html_snapshot")
+        return out
+    if wire:
+        result = wire_page.parse(body, url=out["url"], title=row["title"],
+                                 feed_published=item["published"], feed_text=item["text"],
+                                 follow=bool(follow))
+    else:
+        result = parse(body, url=out["url"], title=row["title"])
     passages = result.pop("paragraphs")
     out.update(result)
     if result["status"] != "ok":
@@ -144,6 +165,10 @@ def main(argv=None):
     parser.add_argument("--root", default=".", help="trusted directory containing all inputs")
     parser.add_argument("--cutoff", required=True)
     parser.add_argument("--evidence", help="focus evidence.ndjson filename")
+    parser.add_argument("--wire", action="store_true",
+                        help="require a supported publisher layout and captured --evidence receipt")
+    parser.add_argument("--wire-follow", metavar="SHA256",
+                        help="one more extract for a single --wire job, locked to the prior HTML digest")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--batch", help="NDJSON jobs filename")
     source.add_argument("--html", help="saved HTML filename")
@@ -151,6 +176,11 @@ def main(argv=None):
         parser.add_argument("--" + field.replace("_", "-"))
     args = parser.parse_args(argv)
     job = {k: v for k, v in vars(args).items() if k in _FIELDS and v is not None}
+    if args.wire and args.evidence is None:
+        parser.error("--wire requires --evidence")
+    if args.wire_follow is not None and (
+            not args.wire or args.batch is not None or not re.fullmatch(r"[0-9a-f]{64}", args.wire_follow)):
+        parser.error("--wire-follow requires --wire, a single page and its SHA-256")
     if args.batch is not None and job:
         parser.error("single-page fields cannot be combined with --batch")
     try:
@@ -172,7 +202,7 @@ def main(argv=None):
             parser.error("invalid batch file or expected 1 to 100 jobs")
         failed = False
         for number, row in jobs:
-            result = _review(root, row, index, args.cutoff)
+            result = _review(root, row, index, args.cutoff, wire=args.wire, follow=args.wire_follow)
             print(compact(dict(line=number, **result)))
             failed |= not result["usable_before_cutoff"]
         return int(failed)

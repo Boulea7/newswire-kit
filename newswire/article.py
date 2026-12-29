@@ -44,8 +44,14 @@ def _key(s):
     return "".join(c for c in unicodedata.normalize("NFKC", s).casefold() if c.isalnum())
 
 
+def _title_key(value):
+    # Preserve case (Gb vs GB), decimals, signs, units, whitespace between numbers and ratios.
+    text = unicodedata.normalize("NFKC", value).translate(str.maketrans("“”‘’−", "\"\"''-"))
+    return re.sub(r"\s*\|\s*", "|", " ".join(text.split()))
+
+
 def _matches(s, expected):
-    return _key(s) == expected or _key(re.split(r"\s[–—|-]\s|[|｜]", s, maxsplit=1)[0]) == expected
+    return _title_key(s) == expected or _title_key(re.split(r"\s[–—|-]\s|[|｜]", s, maxsplit=1)[0]) == expected
 
 
 def _articles(obj):
@@ -120,6 +126,9 @@ class _Page(HTMLParser):
         self.warnings = set()
         self.blocked = False
         self.capture = None
+
+    def _passage_length(self, text):
+        return 16 <= len(text) <= 900
 
     def _pos(self):
         line, column = self.getpos()
@@ -197,7 +206,7 @@ class _Page(HTMLParser):
             self.titles.append(text)
         elif tag == "h1":
             frame.scope.headings.append(text)
-        elif tag == "p" and 16 <= len(text) <= 900 and _safe(text):
+        elif tag == "p" and self._passage_length(text) and _safe(text):
             end = self.source.find(">", self._pos()) + 1
             if end and re.fullmatch(r"</p\s*>", self.source[self._pos():end], re.I):
                 frame.scope.passages.append((frame.start, end, text))
@@ -245,7 +254,7 @@ def parse(body: bytes, *, url: str, title: str) -> dict:
     scopes = [s for s in page.scopes if s.tag == "article"] or page.scopes
     if not scopes:
         return dict(result, status="empty")
-    key = _key(title)
+    key = _title_key(title)
     matches = []
     for scope in scopes:
         candidates = scope.headings

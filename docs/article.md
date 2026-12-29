@@ -1,5 +1,7 @@
 # 离线核对正文
 
+财联社、第一财经、CFM 和 The Elec 有[单独的正文与时间核对选项](wire-pages.md)，需要带时间的订阅回执。
+
 `newswire.article.parse(body, url=url, title=title)` 接收已取得的 UTF-8 HTML 字节、公开 HTTPS 地址和待核对标题。上限 4,000,000 字节。地址由 `model.public_url` 校验，非法时抛出 `ValueError`。不联网、不执行脚本、不读取本地时间。
 
 仅 `status=ok` 返回内容。拦截提示为 `blocked`，标题无法唯一匹配为 `mismatch`，缺少正文为 `empty`，输入异常为 `invalid`。失败时标题和时间为空，段落为空列表。
