@@ -48,7 +48,7 @@ python3 -B -m newswire.public_prices --replay "$dir" --sha256 "$pin" > "$dir.rev
 
 先只交 `--brief` 输出。按 `cards`（读到的卡片）、`distinct`（同平台店名、标题和规格合并）、`same_day_display`（当天且通过页面核对）、`candidates`（通过型号与规格筛查）依次读数。每一组只推荐两条复核项，按新鲜度、平台、容量和店铺轮选，不保证是最低价。金额单位为分。交给编辑前先查以下三项。
 
-- `platforms` 显示各渠道的去重条数、当天卡数和送审数。0 可能意味着没有该入口，无法推断无货。抖音另走经核对的公开资料。不同平台未覆盖时，不推断全网最低和涨跌。
+- `platforms` 显示各渠道的去重条数、当天卡数和送审数。0 可能意味着没有该入口，无法推断无货。抖音另查[公开活动稿分段](promotion-sections.md)，往期原价单独留档。不同平台未覆盖时，不推断全网最低和涨跌。
 - 需要定位问题时回放完整结果。`queries` 里 `hits` 是网站标称数，`seen` 是实际卡片数。`distinct_links` 只数不同链接。`issues` 标记深度上限、重复、总数变化和待选条件。`automatic_filters` 记录网站补上的插槽等条件。`pending` 是待核规格数量，不能加入报价数。
 - `picks` 的 `ref=[i,j]` 从零计数，回查第 i 个结果页（文件编号 i+1，00.gz 是访问规则）第 j 张报价卡。用[显示卡复核](display-cards.md)读同组冲突明细，按[同店跨日核价](retail-pairs.md)另核实际选项和活动限制。无独立证据时 `verified_checkout` 固定为 0。卖家同名、描述相同和同一显卡芯片都不足以证明同一 SKU。
 

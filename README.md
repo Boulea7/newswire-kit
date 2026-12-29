@@ -50,7 +50,7 @@ The loopback feed server is documented in [`docs/serve.md`](docs/serve.md). It i
 
 [常规栏目巡查](docs/channel-news.md)用少量正文预算追踪供货、改版和售后。给盲评编辑导出截稿前封存的材料，事后追查另存。
 
-[无手机采价](docs/public-prices.md)用一次公开检索生成候选和缺项，支持原页存档与离线重放。先查六组，检查日期、覆盖渠道和翻页缺口，再决定是否扩大范围。
+[无手机采价](docs/public-prices.md)用一次公开检索生成候选和缺项，支持原页存档与离线重放。先查六组，检查日期、覆盖渠道和翻页缺口，再决定是否扩大范围。[按平台读活动稿](docs/promotion-sections.md)可以从已保存的文章中查历史原价。
 
 [比价页和厂商料号复核](docs/display-cards.md)把待确认规格、跨日标价和同店冲突分开记录。[检查显卡后缀和内存套条](docs/display-cards.md#内存套条和显卡后缀)时，先试合成示例，再按行号回看标价。盒装与散片可能共用处理器规格代码。厂商料号与电商 SKU 须分别核对。
 
