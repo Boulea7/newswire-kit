@@ -10,7 +10,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import article, fetch, measure_review, parse, wire_page
+from . import article, fetch, measure_review, paragraph_finder, parse, wire_page
 from .article_cli import _read
 from .corrections import correction_line
 from .files import decode
@@ -182,7 +182,40 @@ def _lookup(passages, find, hit):
     return hits[hit - 1:hit], len(hits)
 
 
-def _detail(row, note, follow=False, *, find=None, hit=None):
+def _locate(passages, *, outline, pick, ask):
+    texts = [p["text"] for p in passages]
+    fields = dict(index_base=0, meaning_verified=False, has_follow=False)
+    if outline is not None:
+        if type(outline) is not int or not 0 <= outline < len(passages):
+            raise ValueError("invalid outline offset")
+        stop = min(outline + 32, len(texts))
+        fields.update(read="outline", outline_start=outline,
+                      outline=paragraph_finder.hints(texts)[outline:stop],
+                      next_start=stop if stop < len(texts) else None)
+        return fields, []
+    if pick is not None:
+        if type(pick) is not int or not 0 <= pick < len(passages):
+            raise ValueError("invalid paragraph index")
+        fields.update(read="pick", indices=[pick])
+        return fields, [passages[pick]]
+    if not isinstance(ask, str) or not ask.strip() or len(ask) > 120 or not article._safe(ask):
+        raise ValueError("invalid question")
+    order = paragraph_finder.rank(ask, texts)
+    chosen = []
+    left = 900
+    for pos in order[:2]:
+        size = len(texts[pos])
+        if size <= left:
+            chosen.append(pos)
+            left -= size
+    fields.update(read="ask", indices=chosen, ranked=len(order))
+    return fields, [passages[i] for i in chosen]
+
+
+def _detail(row, note, follow=False, *, find=None, hit=None, outline=None, pick=None, ask=None):
+    modes = sum(x is not None for x in (note, find, outline, pick, ask)) + bool(follow)
+    if modes > 1 or (hit is not None and find is None):
+        raise ValueError("conflicting paragraph lookup modes")
     # Offsets refer to the XML-decoded description as UTF-8, not the XML transport.
     page = wire_page._Wire(row["html"], wire_page._DRIVE)
     scope = article._Scope("description")
@@ -207,8 +240,8 @@ def _detail(row, note, follow=False, *, find=None, hit=None):
         passages.append(dict(start=left, end=offset, text=text))
     corrections = {p["start"] for p in passages if correction_line(p["text"])}
     extra = _next_passage(row["title"], passages, choice, corrections)
-    if follow and (extra is None or note is not None):
-        raise ValueError("no supplementary passage or conflicting options")
+    if follow and extra is None:
+        raise ValueError("no supplementary passage")
     shown = {p["start"] for p in choice} if follow else set()
     if follow:
         choice = [passages[extra]]
@@ -235,13 +268,12 @@ def _detail(row, note, follow=False, *, find=None, hit=None):
                     remaining -= len(item["text"])
             choice = picked
     if find is not None:
-        if note is not None or follow:
-            raise ValueError("paragraph lookup cannot be combined with note or follow")
         target = 1 if hit is None else hit
         choice, hits = _lookup(passages, find, target)
         out.update(read="lookup", matched_paragraphs=hits, requested_hit=target, has_follow=False)
-    elif hit is not None:
-        raise ValueError("paragraph lookup requires a search string")
+    if any(x is not None for x in (outline, pick, ask)):
+        more, choice = _locate(passages, outline=outline, pick=pick, ask=ask)
+        out.update(more)
     shown.update(p["start"] for p in choice)
     out.update(unread_candidates=len(passages) - len(shown), correction_candidates=len(corrections),
                unread_corrections=len(corrections - shown))
@@ -250,7 +282,7 @@ def _detail(row, note, follow=False, *, find=None, hit=None):
 
 
 def inspect(path, cutoff, *, previous=None, show=None, note=None, term=None, follow=False,
-            find=None, hit=None):
+            find=None, hit=None, outline=None, pick=None, ask=None):
     stop = parse_time(cutoff)
     receipt, rows = _open(path, stop)
     meta = dict(channel=receipt["channel"], cutoff=cutoff, sha256=receipt["sha256"],
@@ -263,8 +295,9 @@ def inspect(path, cutoff, *, previous=None, show=None, note=None, term=None, fol
         selection = [q for q in rows if q["id"] == show]
         if len(selection) != 1:
             raise ValueError("missing article ID")
-        return dict(meta, **_detail(selection[0], note, follow, find=find, hit=hit))
-    if find is not None or hit is not None:
+        return dict(meta, **_detail(selection[0], note, follow, find=find, hit=hit,
+                                    outline=outline, pick=pick, ask=ask))
+    if any(x is not None for x in (find, hit, outline, pick, ask)):
         raise ValueError("paragraph lookup requires an article ID")
     if note is not None or follow or (term is not None and (not term.strip() or len(term) > 120)):
         raise ValueError("invalid search")
@@ -322,6 +355,10 @@ def main(argv=None):
                       help="one extra correction or measurement passage after --show")
     view.add_argument("--find", help="return one paragraph containing a literal phrase with --show")
     view.add_argument("--hit", type=int, help="1-based matching paragraph to read with --find")
+    view.add_argument("--outline", type=int, nargs="?", const=0, metavar="START",
+                      help="up to 32 short search hints, starting at zero-based START (default 0)")
+    view.add_argument("--pick", type=int, help="inspect one zero-based outline index")
+    view.add_argument("--ask", help="locate up to two possible paragraphs using a short Chinese question")
     args = parser.parse_args(argv)
     try:
         if args.command == "capture":
@@ -330,7 +367,8 @@ def main(argv=None):
             return int(not result["ok"])
         print(compact(inspect(args.snapshot, args.cutoff, previous=args.previous,
                               show=args.show, term=args.term, note=args.note, follow=args.follow,
-                              find=args.find, hit=args.hit)))
+                              find=args.find, hit=args.hit, outline=args.outline,
+                              pick=args.pick, ask=args.ask)))
         return 0
     except (OSError, ValueError, OverflowError, RecursionError, AssertionError):
         parser.error("verify the saved snapshot, article ID, clock order and file paths")
