@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from . import measure_review, wire_page
 from .article import _safe, parse
+from .corrections import correction_line
 from .files import decode
 from .ledger import compact
 from .model import normalize, parse_time, public_url
@@ -180,15 +181,32 @@ def _figures(root, row, index, cutoff):
     if first["sha256"] != digest:
         return dict(out, reasons=["different_html_snapshot"])
     excerpts = list(first["excerpt"])
+    latest = first
     if first["additional_candidates"]:
         more = _review(root, job, index, cutoff, wire=True, follow=digest)
         if not more["usable_before_cutoff"]:
             return dict(out, reasons=more["reasons"])
         excerpts.extend(more["excerpt"])
+        latest = more
     details = measure_review.compare(
         note, excerpts, comma_decimal=urlsplit(first["url"]).netloc in wire_page._EU
     )
-    return dict(out, checked=True, sha256=digest, paragraphs_checked=len(excerpts), **details)
+    notices = [
+        dict(start=p["start"], end=p["end"]) for p in excerpts if correction_line(p["text"])
+    ]
+    return dict(
+        out,
+        checked=True,
+        sha256=digest,
+        scope="wire_excerpts",
+        meaning_verified=False,
+        paragraphs_checked=len(excerpts),
+        unread_candidates=latest["additional_candidates"],
+        correction_candidates=first["correction_candidates"],
+        unread_corrections=first["correction_candidates"] - len(notices),
+        correction_locations=notices,
+        **details,
+    )
 
 
 def main(argv=None):

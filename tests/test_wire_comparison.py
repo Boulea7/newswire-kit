@@ -7,6 +7,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from newswire import article_cli, wire_page
+from newswire.corrections import correction_line, short_measure
 from newswire.measure_review import compare, density, measures
 from newswire.model import normalize
 
@@ -156,6 +157,27 @@ class Measurements(unittest.TestCase):
         self.assertEqual(compare(COMPARE, [a, b])["review"], [])
         self.assertFalse(compare("演示情况不详", [a])["has_numeric_overlap"])
 
+class CorrectionHints(unittest.TestCase):
+    def test_short_and_multilingual(self):
+        for sample in ("更正", "【更新：尚未量产】", "标题已改为预售。", "勘誤", "Correction: 10 GB",
+                       "Retraction", "Widerrufen", "Korrek\u00adtur", "文章有误", "修正：应为2倍。"):
+            with self.subTest(sample=sample):
+                self.assertTrue(correction_line(sample))
+        for sample in ("", "更新驱动", "内存错误更正码", "接口响应为 2 秒", "Farbkorrektur",
+                       "power factor correction", "memory error-correction hardware", "correction code",
+                       "收集错误报告", "内核处理数据时存在错误", "撤销导致故障的更新"):
+            with self.subTest(sample=sample):
+                self.assertFalse(correction_line(sample))
+        for sample in ("9,6 GBit/s", "4倍", "1.5 tok/s", "899元", "－7％"):
+            self.assertTrue(short_measure(sample))
+        for sample in ("", "A100", "栏目广告", "PCIe x16", "RTX 5080", "500", "23 GB" * 5):
+            self.assertFalse(short_measure(sample))
+
+    def test_error_at_ad_slot_is_excluded(self):
+        body = MY.replace(BODY, BODY + '<div hidden><p>更正：未量产</p></div>')
+        self.assertEqual(read(body, DRIVE)["correction_candidates"], 0)
+
+
 class ReviewCLI(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -178,6 +200,38 @@ class ReviewCLI(unittest.TestCase):
         with redirect_stdout(buf):
             rc = article_cli.main(self.args)
         return rc, [json.loads(s) for s in buf.getvalue().splitlines()]
+
+    def story(self, text, note):
+        raw = MY.replace(BODY, text).encode()
+        (self.p / "story.html").write_bytes(raw)
+        rc, (row,) = self.run_check(dict(self.job, sha256=hashlib.sha256(raw).hexdigest(), note=note))
+        self.assertEqual(rc, 0)
+        return row, raw
+
+    def test_find_short_correction_separate_from_the_measurement(self):
+        row, raw = self.story(BODY + "<p>更正：实为1.6倍。</p>", "首项四倍。")
+        self.assertEqual(row["scope"], "wire_excerpts")
+        self.assertTrue(row["checked"])
+        self.assertFalse(row["meaning_verified"])
+        self.assertEqual((row["correction_candidates"], row["unread_corrections"]), (1, 0))
+        (location,) = row["correction_locations"]
+        self.assertEqual(raw[location["start"]:location["end"]].decode(), "<p>更正：实为1.6倍。</p>")
+        self.assertNotIn("excerpt", row)
+
+    def test_cannot_verify_swapped_subjects(self):
+        text = f"<p>{LEAD}</p><p>在公开测试中，输入速度为4倍，生成速度为1.6倍。</p>"
+        row, _ = self.story(text, "输入速度为1.6倍，生成速度为4倍。")
+        self.assertTrue(row["has_numeric_overlap"])
+        self.assertEqual((row["review"], row["not_located"]), ([], []))
+        self.assertFalse(row["meaning_verified"])
+
+    def test_unread_notice_count_survives_both_passes(self):
+        rows = "".join(f"<p>更正：第{i}项有误</p>" for i in range(12))
+        row, _ = self.story(BODY + rows, "首项四倍。")
+        self.assertEqual(row["correction_candidates"], 12)
+        self.assertGreater(row["unread_candidates"], 0)
+        self.assertGreater(row["unread_corrections"], 0)
+        self.assertEqual(row["unread_corrections"] + len(row["correction_locations"]), 12)
 
     def test_byte_pointer_no_excerpt(self):
         rc, (result,) = self.run_check(self.job)

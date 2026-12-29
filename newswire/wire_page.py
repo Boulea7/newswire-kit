@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import article
+from .corrections import correction_line, short_measure
 from .measure_review import density
 from .model import parse_time, public_url
 
@@ -30,6 +31,10 @@ _LOCK = re.compile(
 )
 _WALL = re.compile(
     r"([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}:[0-9]{2}(?::[0-9]{2})?)(?: 星期[一二三四五六日])?"
+)
+_DRIVE_UPDATE = re.compile(
+    r"(?:最后|最近)?更新(?:时间|于)?\s*[：:]?\s*"
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})(?![0-9.:]|\s*(?:[Zz+-]|UTC|GMT))"
 )
 _CLOCK_KEYS = (("datePublished", "published"), ("dateModified", "modified"))
 
@@ -93,10 +98,24 @@ class _Wire(article._Page):
         self.open_body = None
         self.datetimes = []
         self.lux_heads = 0
+        self.lux_extra_text = False
         self.readings["title_line"] = []
 
     def _passage_length(self, text):
-        return super()._passage_length(text) or (4 <= len(text) < 16 and bool(_BOUNDARY.search(text)))
+        if 0 < len(text) < 16:
+            return correction_line(text) or short_measure(text) or (
+                len(text) >= 4 and bool(_BOUNDARY.search(text))
+            )
+        return super()._passage_length(text)
+
+    def handle_data(self, data):
+        # The generic parser drops the H1 capture when its first paragraph opens.
+        # Check siblings of both lines independently, including nested inline markup.
+        if self.host == _LUX and not self.stack[-1].skip and data.strip():
+            label = self.labels.get(id(self.capture))
+            if (not label or label[1] != "title_line") and any(f.tag == "h1" for f in self.stack):
+                self.lux_extra_text = True
+        super().handle_data(data)
 
     def handle_starttag(self, tag, attrs):
         # This site's main column wraps everything, including ads. Keep the normal
@@ -160,7 +179,7 @@ class _Wire(article._Page):
                         pos = self._pos()
                         end = self.source.find(">", pos) + 1
                         if (
-                            16 <= len(text) <= 900
+                            self._passage_length(text)
                             and article._safe(text)
                             and re.fullmatch(r"</div\s*>", self.source[pos:end], re.IGNORECASE)
                         ):
@@ -170,8 +189,6 @@ class _Wire(article._Page):
                     else:
                         if field == "wall" and self.host == "www.cls.cn":
                             text = re.sub(r"^([0-9]{4})年([0-9]{2})月([0-9]{2})日 ", r"\1-\2-\3 ", text)
-                        if field == "wall" and self.host == _DRIVE:
-                            text = re.split(r"\s+出处[：:]", text, maxsplit=1)[0]
                         self.readings[field].append(text)
         super().handle_endtag(tag)
 
@@ -202,6 +219,20 @@ def _berlin_clock(page, feed):
     return local
 
 
+def _drive_wall(page, text):
+    """Keep explicit updates, even inside the source and byline suffix."""
+    def update(match):
+        page.times["modified"].append(match[1].replace(" ", "T") + "+08:00")
+        return " "
+
+    remaining = _DRIVE_UPDATE.sub(update, text).strip()
+    published, *suffix = re.split(r"出处\s*[：:]", remaining, maxsplit=1)
+    byline = suffix[0] if suffix else ""
+    if re.search(r"更新\s*(?:时间|于|[：:])|[0-9]{4}[-./年]|[0-9]{1,2}[:：][0-9]{2}", byline):
+        raise ValueError
+    return published.strip()
+
+
 def _times(page, feed, heading):
     for node in page.nodes:
         name = node.get("headline", node.get("name"))
@@ -218,9 +249,11 @@ def _times(page, feed, heading):
     if page.host in _EU:
         local = _berlin_clock(page, feed)
     elif page.host != "www.thelec.net":
-        readings = [
-            t for t in page.readings["wall"] if re.search(r"[0-9]{4}[-./年]|[0-9]{1,2}:[0-9]{2}", t)
-        ]
+        walls = page.readings["wall"]
+        if page.host == _DRIVE:
+            readings = [wall for text in walls if (wall := _drive_wall(page, text))]
+        else:
+            readings = [t for t in walls if re.search(r"[0-9]{4}[-./年]|[0-9]{1,2}:[0-9]{2}", t)]
         if len(readings) != 1 or not (match := _WALL.fullmatch(readings[0])):
             raise ValueError
         # A minute-only newspaper clock never supplies the seconds. Those stay
@@ -391,9 +424,10 @@ def _context(page, scope, url):
         overlap = len(used & words) / max(1, len(words))
         # Similar wording is a cost, not a ban. A single number can be a price correction.
         repeat = 16 if overlap > 0.78 else 0
+        revision = correction_line(p[2])
         if len(selected) == 2:
-            return alignment + facts * 2 + min(qualification, 16) - repeat, -p[0]
-        return alignment + qualification + facts - repeat, -p[0]
+            return revision, alignment + facts * 2 + min(qualification, 16) - repeat, -p[0]
+        return revision, alignment + qualification + facts - repeat, -p[0]
 
     while options and len(selected) < 3:
         best = max(options, key=score)
@@ -423,17 +457,21 @@ def _second_read(page, chosen, url):
         subject = len(_words(text) & topic)
         comparison = _comparison(page, text)
         status = _status_weight(text, topic & _words(text))
-        if not (status or boundary or contrast or evidence or subject >= 3 or comparison):
+        revision = correction_line(text)
+        if not (
+            revision or status or boundary or contrast or evidence or subject >= 3
+            or comparison or short_measure(text)
+        ):
             continue
         transitions = bool(_FORWARD.search(text)) and bool(_quantities(text))
         priority = status + min(subject, 8) * 3 + boundary * 10 + evidence * 2 + 3 * contrast
         priority += 8 * transitions + 4 * bool(_ACTION.search(text)) + comparison * 2
-        choices.append((entry, subject + 5 * transitions, priority))
+        choices.append((entry, subject + 5 * transitions, priority, revision))
     selected = []
     left = 900
     # Read an omitted competing qualification, then spend remaining space on the headline subject.
-    order = sorted(choices, key=lambda c: -c[2])
-    for candidate in order[:1] + sorted(choices, key=lambda c: (-c[1], -c[2])):
+    order = sorted(choices, key=lambda c: (not c[3], -c[2]))
+    for candidate in order[:1] + sorted(choices, key=lambda c: (not c[3], -c[1], -c[2])):
         p = candidate[0]
         if p not in selected and len(p[2]) <= left:
             selected.append(p)
@@ -500,6 +538,8 @@ def parse(
         lines = page.readings["title_line"]
         if page.lux_heads != 1 or len(lines) != 2 or headings:
             return dict(out, status="ambiguous")
+        if page.lux_extra_text:
+            return dict(out, status="mismatch")
         headings.append(": ".join(lines))
     brief = bool(page.briefs)
     if brief:
@@ -543,6 +583,7 @@ def parse(
         out,
         status="ok",
         read=2 if follow else 1,
+        correction_candidates=sum(correction_line(text) for _, _, text in page.bodies[0].passages),
         additional_candidates=count - len(extra) if follow else count,
         title=_display_title(host, headings[0]),
         published=published,

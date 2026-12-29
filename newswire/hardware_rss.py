@@ -5,12 +5,14 @@ import argparse
 import hashlib
 import os
 import re
+import unicodedata
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import article, fetch, measure_review, parse, wire_page
 from .article_cli import _read
+from .corrections import correction_line
 from .files import decode
 from .ledger import compact
 from .model import parse_time
@@ -132,7 +134,7 @@ def _open(path, stop):
     return note, rows
 
 
-def _next_passage(title, passages, choice):
+def _next_passage(title, passages, choice, corrections):
     """Point to missing evidence without replacing a qualifier in the short read."""
     seen = {p["start"] for p in choice}
     keys = measure_review.measures(title)
@@ -140,6 +142,8 @@ def _next_passage(title, passages, choice):
     present, paired = set(), set()
     ranked = []
     for index, p in enumerate(passages):
+        if p["start"] in corrections and p["start"] not in seen:
+            return index
         values = measure_review.measures(p["text"])
         supports = values.keys() & keys.keys()
         peer = {keys[x] for x in supports} & {g for k, g in values.items() if k not in keys}
@@ -164,7 +168,21 @@ def _next_passage(title, passages, choice):
     return best[0] if rank(best)[0] else None
 
 
-def _detail(row, note, follow=False):
+def _lookup(passages, find, hit):
+    """Return exactly one whole paragraph in source order, or an explicit miss."""
+    if (not isinstance(find, str) or not find.strip() or len(find) > 60 or not article._safe(find)
+            or type(hit) is not int or not 1 <= hit <= 500):
+        raise ValueError("invalid literal paragraph search")
+
+    def fold(value):
+        return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+    needle = fold(find)
+    hits = [p for p in passages if needle in fold(p["text"])]
+    return hits[hit - 1:hit], len(hits)
+
+
+def _detail(row, note, follow=False, *, find=None, hit=None):
     # Offsets refer to the XML-decoded description as UTF-8, not the XML transport.
     page = wire_page._Wire(row["html"], wire_page._DRIVE)
     scope = article._Scope("description")
@@ -187,9 +205,11 @@ def _detail(row, note, follow=False):
         offset = left + len(page.source[start:end].encode())
         pos = end
         passages.append(dict(start=left, end=offset, text=text))
-    extra = _next_passage(row["title"], passages, choice)
+    corrections = {p["start"] for p in passages if correction_line(p["text"])}
+    extra = _next_passage(row["title"], passages, choice, corrections)
     if follow and (extra is None or note is not None):
         raise ValueError("no supplementary passage or conflicting options")
+    shown = {p["start"] for p in choice} if follow else set()
     if follow:
         choice = [passages[extra]]
     if note is not None and (not isinstance(note, str) or not 1 <= len(note) <= 1500
@@ -201,7 +221,7 @@ def _detail(row, note, follow=False):
                has_follow=extra is not None and not follow and note is None)
     if note is not None:
         audit = measure_review.compare(note, passages)
-        out["figures"] = audit
+        out["figures"] = dict(audit, scope="description", meaning_verified=False)
         flagged = {r["start"] for r in audit["review"]}
         if flagged:
             priority = [p for p in passages if p["start"] in flagged]
@@ -214,11 +234,23 @@ def _detail(row, note, follow=False):
                     picked.append(item)
                     remaining -= len(item["text"])
             choice = picked
+    if find is not None:
+        if note is not None or follow:
+            raise ValueError("paragraph lookup cannot be combined with note or follow")
+        target = 1 if hit is None else hit
+        choice, hits = _lookup(passages, find, target)
+        out.update(read="lookup", matched_paragraphs=hits, requested_hit=target, has_follow=False)
+    elif hit is not None:
+        raise ValueError("paragraph lookup requires a search string")
+    shown.update(p["start"] for p in choice)
+    out.update(unread_candidates=len(passages) - len(shown), correction_candidates=len(corrections),
+               unread_corrections=len(corrections - shown))
     out["excerpt"] = [{k: p[k] for k in ("start", "end", "text")} for p in choice]
     return out
 
 
-def inspect(path, cutoff, *, previous=None, show=None, note=None, term=None, follow=False):
+def inspect(path, cutoff, *, previous=None, show=None, note=None, term=None, follow=False,
+            find=None, hit=None):
     stop = parse_time(cutoff)
     receipt, rows = _open(path, stop)
     meta = dict(channel=receipt["channel"], cutoff=cutoff, sha256=receipt["sha256"],
@@ -227,11 +259,13 @@ def inspect(path, cutoff, *, previous=None, show=None, note=None, term=None, fol
                 skipped=receipt["skipped"])
     if show is not None:
         if term is not None or previous is not None:
-            raise ValueError("show only accepts an article ID and optional note")
+            raise ValueError("show requires a single snapshot and article ID")
         selection = [q for q in rows if q["id"] == show]
         if len(selection) != 1:
             raise ValueError("missing article ID")
-        return dict(meta, **_detail(selection[0], note, follow))
+        return dict(meta, **_detail(selection[0], note, follow, find=find, hit=hit))
+    if find is not None or hit is not None:
+        raise ValueError("paragraph lookup requires an article ID")
     if note is not None or follow or (term is not None and (not term.strip() or len(term) > 120)):
         raise ValueError("invalid search")
     before = {}
@@ -239,19 +273,34 @@ def inspect(path, cutoff, *, previous=None, show=None, note=None, term=None, fol
         prior, old = _open(previous, parse_time(receipt["started"]))
         if prior["channel"] != receipt["channel"]:
             raise ValueError("two different channels")
-        before = {q["url"]: q["id"] for q in old}
+        before = {q["url"]: q for q in old}
         meta.update(previous=prior["sha256"], prior_items=len(old))
     counts = Counter()
     out = []
+    revisions = {}
+    needle = term.casefold() if term else None
     for row in rows:
-        key = before.get(row["url"])
+        prior_row = before.get(row["url"])
         state = "listed" if previous is None else (
-            "appeared" if key is None else "same" if key == row["id"] else "revised"
+            "appeared" if prior_row is None else "same" if prior_row["id"] == row["id"] else "revised"
         )
         counts[state] += 1
-        if state == "same" or (term and term.casefold() not in row["title"].casefold()):
+        if state == "same":
             continue
+        current = not needle or needle in row["title"].casefold()
+        previous_match = prior_row is not None and needle and needle in prior_row["title"].casefold()
+        if not current and not previous_match:
+            continue
+        if state == "revised":
+            revision = dict(previous_id=prior_row["id"])
+            if needle:
+                revision["term_match"] = "both" if current and previous_match else (
+                    "current" if current else "previous"
+                )
+            revisions[row["id"]] = revision
         out.append([row["id"], state, row["title"]])
+    if revisions:
+        meta["revisions"] = revisions
     return dict(meta, counts=counts, index=out)
 
 
@@ -266,10 +315,13 @@ def main(argv=None):
     view.add_argument("snapshot")
     view.add_argument("--cutoff", required=True)
     view.add_argument("--previous", help="prior snapshot of this channel, to skip unchanged items")
-    view.add_argument("--term", help="literal title filter")
+    view.add_argument("--term", help="literal title filter (either title for revisions)")
     view.add_argument("--show", help="open one exact story ID")
     view.add_argument("--note", help="short editorial draft without sensitive information")
-    view.add_argument("--follow", action="store_true", help="one extra measurement passage after --show")
+    view.add_argument("--follow", action="store_true",
+                      help="one extra correction or measurement passage after --show")
+    view.add_argument("--find", help="return one paragraph containing a literal phrase with --show")
+    view.add_argument("--hit", type=int, help="1-based matching paragraph to read with --find")
     args = parser.parse_args(argv)
     try:
         if args.command == "capture":
@@ -277,7 +329,8 @@ def main(argv=None):
             print(compact(result))
             return int(not result["ok"])
         print(compact(inspect(args.snapshot, args.cutoff, previous=args.previous,
-                              show=args.show, term=args.term, note=args.note, follow=args.follow)))
+                              show=args.show, term=args.term, note=args.note, follow=args.follow,
+                              find=args.find, hit=args.hit)))
         return 0
     except (OSError, ValueError, OverflowError, RecursionError, AssertionError):
         parser.error("verify the saved snapshot, article ID, clock order and file paths")
