@@ -1,0 +1,63 @@
+{
+  "desk": "ai",
+  "cutoff": "2025-12-02T08:00:00+08:00",
+  "stories": [
+    {
+      "id": "sdk-v4",
+      "source": "示例开发者公告",
+      "title": "示例 SDK 4.0 开放下载",
+      "lane": "dev",
+      "published": "2025-12-01T17:30:00+08:00",
+      "available": "2025-12-01T17:36:00+08:00",
+      "url": "https://example.org/releases/v4",
+      "kind": "article",
+      "text": "演示材料，桌面版 SDK 4.0 已开放下载。"
+    },
+    {
+      "id": "sdk-test",
+      "source": "演示项目测试组",
+      "title": "示例 SDK 4.0 开放下载",
+      "lane": "dev",
+      "published": "2025-12-01T17:30:00+08:00",
+      "available": "2025-12-01T19:34:00+08:00",
+      "url": "https://example.org/releases/v4",
+      "kind": "primary",
+      "text": "同一公告的补充记录。安装页文末写明该版本仍缺少旧格式的离线导入功能，恢复日期尚未给出。"
+    },
+    {
+      "id": "beta",
+      "source": "演示产品博客",
+      "title": "示例插件即将测试",
+      "lane": "app",
+      "published": "2025-12-01T19:22:00+08:00",
+      "available": "2025-12-02T08:00:00+08:00",
+      "url": "https://example.org/plugins/beta",
+      "kind": "article",
+      "text": "此记录到达时已经截稿。"
+    }
+  ],
+  "picks": {
+    "id": "demo",
+    "cutoff": "2025-12-02T08:00:00+08:00",
+    "picks": [
+      {
+        "evidence": [
+          {
+            "lead_id": "sdk-v4"
+          }
+        ]
+      }
+    ],
+    "alternates": []
+  },
+  "script": {
+    "id": "demo",
+    "parts": [
+      {
+        "ref": "p1",
+        "spoken": "示例 SDK 4.0 桌面版开放下载。",
+        "extra": []
+      }
+    ]
+  }
+}
