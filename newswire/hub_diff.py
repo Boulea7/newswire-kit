@@ -60,24 +60,42 @@ class Viewer(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.urls, self.times, self.stats = [], [], []
         self.edits = {}
-        self.current = self.pending = None
-        self.unbound = []
-        self.body_index = -1
+        self.pending = self.body = self.header = None
         self.body_edits = {}
-        self.button_index = 0
+        self.assigned = set()
+        self.detail = False
+        self.shadow = False
         self.seen = set()
         self.hidden = []
 
     def handle_starttag(self, tag, attrs):
         fields = dict(attrs)
-        if tag in {"script", "style", "noscript", "svg"}:
+        if self.pending is not None:
+            require(tag == "span", "unexpected changed line markup")
+        if tag == "template" and not self.hidden and fields.get("shadowrootmode") == "open":
+            require(not self.shadow, "nested shadow template")
+            self.shadow = True
+        elif tag in {"script", "style", "noscript", "svg", "template"}:
             self.hidden.append(tag)
         if self.hidden:
             return
-        if tag == "details":
-            self.body_index += 1
-        if self.pending is not None:
-            require(tag == "span", "unexpected changed line markup")
+        # File names arrive after all panels. Bind by slot even if a binary panel
+        # has no text, or the file headers appear in a different order.
+        if tag == "details" and self.shadow:
+            require(not self.detail, "nested change panels")
+            self.detail = True
+        if tag == "slot" and (fields.get("name") or "").startswith("header-"):
+            slot = fields["name"]
+            require(self.detail and self.body is None and slot not in self.body_edits
+                    and len(self.body_edits) < 512 and re.fullmatch(r"header-(?:0|[1-9][0-9]{0,2})", slot),
+                    "missing or repeated panel")
+            self.body = slot
+            self.body_edits[slot] = []
+        if tag == "div" and "diff-file-header" in (fields.get("class") or "").split():
+            slot = fields.get("slot")
+            require(not self.shadow and self.header is None and slot in self.body_edits
+                    and slot not in self.assigned and len(attrs) == len(fields), "unmatched file header")
+            self.header = slot
         if tag == "link" and fields.get("rel") == "canonical":
             self.urls.append(fields.get("href"))
         if tag == "meta" and fields.get("property") == "og:url":
@@ -94,19 +112,19 @@ class Viewer(HTMLParser):
             path = fields.get("data-path")
             require(isinstance(path, str) and 1 <= len(path) <= 512 and not CONTROL.search(path)
                     and path not in self.edits and len(self.edits) < 512, "bad or repeated path")
-            self.current = path
-            available = [key for key in sorted(self.body_edits) if self.body_edits[key]]
-            require(path not in self.edits, "repeated file path")
-            self.edits[path] = self.body_edits.pop(available[0]) if available else []
-            self.button_index += 1
+            require(self.header is not None, "file path outside bound header")
+            self.edits[path] = self.body_edits[self.header]
+            self.assigned.add(self.header)
+            self.header = None
         if "data-line" in fields:
-            require(tag == "div" and len(attrs) == len(fields), "unbound change")
+            require(self.detail and self.body is not None and tag == "div"
+                    and len(attrs) == len(fields), "unbound change")
             kind = fields.get("data-line-type")
             require(kind in ("change-addition", "change-deletion", "context"), "unknown edit type")
             if kind != "context":
                 line = fields["data-line"]
                 require(isinstance(line, str) and re.fullmatch("[1-9][0-9]{0,8}", line), "bad line number")
-                key = self.body_index, kind, line
+                key = self.body, kind, line
                 require(key not in self.seen, "repeated edit")
                 self.seen.add(key)
                 self.pending = ("+" if kind == "change-addition" else "-", int(line), [])
@@ -116,6 +134,14 @@ class Viewer(HTMLParser):
             if self.hidden[-1] == tag:
                 self.hidden.pop()
             return
+        if tag == "details" and self.shadow:
+            require(self.detail and self.body is not None and not self.pending, "unmatched file body")
+            self.body, self.detail = None, False
+        if tag == "template":
+            require(self.shadow and not self.detail, "unfinished change panel")
+            self.shadow = False
+        if tag == "div":
+            require(self.header is None, "missing file path")
         if self.pending is not None and tag == "div":
             side, number, parts = self.pending
             value = "".join(parts)
@@ -123,7 +149,7 @@ class Viewer(HTMLParser):
             # meaningful code text exact and reject other control characters.
             value = value.rstrip("\r\n")
             require(not CONTROL.search(value.replace("\t", "")), "unsupported change text")
-            self.body_edits.setdefault(self.body_index, []).append((side, number, value))
+            self.body_edits[self.body].append((side, number, value))
             self.pending = None
 
     def handle_data(self, text):
@@ -136,7 +162,8 @@ def validate(raw, row):
     page = Viewer()
     page.feed(raw.decode("utf-8"))
     page.close()
-    require(page.pending is None and not page.hidden and not page.body_edits, "incomplete page")
+    require(page.pending is None and not page.hidden and not page.shadow and page.header is None
+            and page.assigned == page.body_edits.keys(), "incomplete page")
     require(page.urls and set(page.urls) == {target(row)}, "unexpected revision link")
     require(page.times == [format_datetime(parse_time(row["date"]), usegmt=True)], "revision time mismatch")
     require(len(page.stats) == 1 and page.edits, "missing file list or summary")
