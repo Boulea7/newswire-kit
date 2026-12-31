@@ -1,0 +1,6 @@
+{"day":"2025-05-30","reference":"demo-30","bucket":"chip-a","category":"gpu","columns_fen":{"jd":15000,"taobao":12000,"pdd":13000,"douyin":10000},"low_fen":10000}
+{"day":"2025-05-30","reference":"demo-30","bucket":"drive-b","category":"ssd","columns_fen":{"taobao":4500,"pdd":3000,"douyin":4700},"low_fen":3000}
+{"day":"2025-05-31","reference":"demo-31","bucket":"chip-a","category":"gpu","columns_fen":{"jd":15000,"taobao":11000,"pdd":13000,"douyin":11500},"low_fen":11000}
+{"day":"2025-05-31","reference":"demo-31","bucket":"drive-b","category":"ssd","columns_fen":{"taobao":4500,"pdd":3100,"douyin":4700},"low_fen":3100}
+{"day":"2025-06-01","reference":"demo-01","bucket":"chip-a","category":"gpu","columns_fen":{"jd":15400,"taobao":11500,"pdd":9800,"douyin":0},"low_fen":9800}
+{"day":"2025-06-01","reference":"demo-01","bucket":"drive-b","category":"ssd","columns_fen":{"taobao":4500,"pdd":3200,"douyin":4350},"low_fen":3200}
