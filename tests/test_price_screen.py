@@ -1,0 +1,95 @@
+import unittest
+
+from newswire import part_queue, price_screen
+
+TIME = "2026-11-02T03:16:00+08:00"
+
+
+def card(n, price, *, title=None, shop=None, market="tb", held=False):
+    return dict(shop=shop or f"store{n}", title=title or f"测试卡{n}款 RTX 5070 12GB 独立显卡",
+                spec="", platform=market, price_fen=price, observed=TIME,
+                hold=["stale"] if held else [], link_fingerprint=f"f{n}")
+
+
+def batch(*items, category="gpu", query="RTX+5070"):
+    return [dict(url=f"https://rmperday.com/deals?category={category}&kw={query}&sort=updated",
+                 cutoff="2026-11-02T22:00:00+08:00", received=TIME, available=TIME, cards=list(items))]
+
+
+class Screen(unittest.TestCase):
+    def test_round_number_and_seller_not_three_votes(self):
+        items = batch(*(card(i, 8888800, shop="One") for i in range(3)))
+        r = price_screen.screen(items, "pause")
+        self.assertEqual(r["signals"], {"flat_seller": 3, "repeated_digits": 3, "single_seller": 3})
+        self.assertEqual(r["pause"], 3)
+        self.assertEqual(r["one_seller_groups"], 1)
+        self.assertEqual(r["total"], 3)
+        self.assertNotIn("88888", str(r))
+        self.assertNotIn("One", str(r))
+        self.assertEqual(r["publishable_prices"], 0)
+        self.assertEqual(r["verified_checkout"], 0)
+
+    def test_entire_stratum_not_just_cheapest(self):
+        r = price_screen.screen(batch(card(1, 100000), card(2, 150000), card(3, 200000)), "wide_spread")
+        self.assertEqual(r["total"], 3)
+        self.assertEqual({v["ref"] for v in r["rows"]}, {"0:0", "0:1", "0:2"})
+        self.assertEqual(r["signals"], {"wide_spread": 3})
+
+    def test_platform_and_capacity_do_not_leak(self):
+        r = price_screen.screen(batch(
+            card(1, 98000), card(2, 399800, market="jd"),
+            card(3, 399800, title="示例 RTX 5070 16GB 游戏显卡")))
+        self.assertEqual(r["groups"], 3)
+        self.assertEqual(r["pause"], 0)
+        self.assertEqual(r["by_platform"], {"jd": 1, "tb": 2, "pdd": 0, "dy": 0})
+
+    def test_cpu_and_packaging(self):
+        items = batch(card(1, 65000, title="锐龙 9600X 散片处理器"),
+                      card(2, 172000, title="锐龙 9600X 盒装处理器", shop="天猫国际"),
+                      card(3, 183000, title="锐龙 9600X 处理器", shop="散片盒装直营"),
+                      category="cpu", query="9600X")
+        r = price_screen.screen(items, "import_terms")
+        self.assertEqual(r["groups"], 3)
+        self.assertEqual(r["signals"]["package_missing"], 1)
+        self.assertEqual(r["rows"][0]["ref"], "0:1")
+        self.assertEqual(r["pause"], 0)
+
+    def test_drive_length_is_not_a_capacity(self):
+        items = batch(card(1, 32000, title="甲 SN7100 2230 2TB 固态硬盘"),
+                      card(2, 89000, title="乙 SN7100 2280 2TB 固态硬盘"),
+                      card(3, 96000, title="丙 SN7100 2TB 固态硬盘", shop="2280 专营"),
+                      category="ssd", query="SN7100")
+        r = price_screen.screen(items, "form_missing")
+        self.assertEqual((r["pause"], r["groups"], r["total"]), (0, 3, 1))
+        self.assertEqual(r["rows"][0]["ref"], "0:2")
+        self.assertEqual(price_screen.details("ssd", "2230 2280 适用")[1], {"format_conflict"})
+
+    def test_holds_and_link_conflicts_are_preserved(self):
+        c = card(0, 192000)
+        d = card(0, 232000)
+        r = price_screen.screen(batch(c, d, card(1, 20000, held=True)))
+        self.assertEqual(r["candidates"], 0)
+        self.assertEqual(r["groups"], 0)
+        self.assertEqual(r["verified_checkout"], 0)
+
+    def test_no_reader_limit_leakage_and_pagination(self):
+        items = batch(*(card(i, 126000 if i < 21 else 400000) for i in range(22)))
+        self.assertEqual(len(part_queue.shortlist(items, limit=2)["picks"]["RTX5070"]), 2)
+        with self.assertRaises(ValueError):
+            part_queue.shortlist(items, limit=None)
+        report = price_screen.screen(items, "pause", offset=16)
+        self.assertEqual(report["total"], 22)
+        self.assertEqual(len(report["rows"]), 6)
+        self.assertEqual(report["rows"][-1]["ref"], "0:21")
+        with self.assertRaises(ValueError):
+            price_screen.screen(items, offset=8)
+        with self.assertRaises(ValueError):
+            price_screen.screen(items, "bad")
+
+    def test_repeat_description_does_not_claim_common_sku(self):
+        title = "示例 RTX 5070 12GB 游戏显卡"
+        r = price_screen.screen(batch(card(1, 162500, title=title), card(2, 162500, title=title)))
+        self.assertEqual(r["signals"], {"syndicated_description": 2})
+        self.assertEqual(r["pause"], 0)
+        self.assertNotIn("rows", r)
+        self.assertEqual(r["other_review"], 2)

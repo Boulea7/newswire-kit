@@ -151,6 +151,15 @@ def interleave(groups):
 
 def shortlist(pages, limit=3, prior=None):
     need(type(limit) is int and 1 <= limit <= 20, "limit must be 1..20")
+    return _queue(pages, limit, prior)
+
+
+def review_pool(pages):
+    """Keep the entire model-matched pool for offline checks, before limiting the reader."""
+    return _queue(pages, None, None)
+
+
+def _queue(pages, limit, prior):
     data = report(pages)
     watch, moved = [], set()
     if prior is not None:
@@ -225,7 +234,8 @@ def shortlist(pages, limit=3, prior=None):
                 gated=[n for n, p in enumerate(pages) if p.get("hold")],
                 exclusions_among_same_day=dict(sorted(statuses.items())),
                 candidates=sum(map(len, per_model.values())), verified_checkout=0, picks=picks,
-                omitted_by_limit={k: len(v) - limit for k, v in per_model.items() if len(v) > limit},
+                omitted_by_limit={k: len(v) - limit for k, v in per_model.items()
+                                  if limit is not None and len(v) > limit},
                 held=audits)
 
 
