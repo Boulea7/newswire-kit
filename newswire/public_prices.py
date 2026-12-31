@@ -306,6 +306,12 @@ def capture(folder, group, platform, depth, cutoff):
 
 
 def replay(folder, pin):
+    pages, ledger, _ = replay_window(folder, pin)
+    return pages, ledger
+
+
+def replay_window(folder, pin):
+    """Return the verified collection interval and search scope alongside replayed pages."""
     path = folder / "manifest.json"
     need(not path.is_symlink() and path.stat().st_size < 500_000, "unsafe manifest")
     raw = path.read_bytes()
@@ -334,7 +340,8 @@ def replay(folder, pin):
     need(instant(meta["created"]) <= instant(entries[0]["start_utc"])
          and instant(entries[-1]["available"]) <= instant(meta["finished"]) < instant(meta["cutoff"]),
          "manifest chronology")
-    return pages, ledger
+    window = {k: meta[k] for k in ("created", "finished", "cutoff", "group", "platform", "depth")}
+    return pages, ledger, window
 
 
 def allocate(pages, stats, limit=2):
