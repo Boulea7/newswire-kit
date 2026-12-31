@@ -70,6 +70,20 @@ python3 -B -m newswire.price_reader "$dir" --sha256 "$pin" --list conditional
 
 一个文案组可能有不同卖家和金额。相同文案只占一个阅读名额，不能推断店铺间的关系。普通文案组内出现不同展示价时，`--index` 和 `--brief` 各自给出 `different_display_refs`。每组列出全部编号，可能包含已经入选的编号，也可能整组都超限。按编号去重后再补读。该字段没有增加候选总数。即使同店同价，同芯片的不同厂牌、系列或超频版也要各自核对。`verified_checkout` 和 `publishable_prices` 均为 0。
 
+## 查哪个平台掉了多少条
+
+一张网页能显示店名、时间和价格，还要继续判断商品。比如搜索 980 PRO，电热水瓶的型号也可能包含 980PRO。按下列方式在同一份归档中核对。
+
+```sh
+python3 -B -m newswire.price_reader "$dir" --sha256 "$pin" --channels
+python3 -B -m newswire.price_reader "$dir" --sha256 "$pin" --list pdd/part_blocked
+python3 -B -m newswire.price_reader "$dir" --sha256 "$pin" --list tb/conditional --offset 0
+```
+
+- 依次读 `distinct` 去重条目、`same_date` 同日报价日期、`page_ok` 基本展示合格、`part_match` 型号与规格初筛、`ordinary` 无暂停或额外条件、`selected` 交给编辑的首批编号。每一列从上一列筛选。任何一步都未验证下单、库存或最低价。
+- `by_state` 给每一条的唯一归类，合计等于去重数。用 `平台/状态` 查编号，状态选 `other_date`、`page_blocked`、`part_blocked`、`paused`、`conditional`、`repeat_or_limit`、`selected` 之一。次要线索 `second_look` 仍计入原归类。具体阻断原因 `overlapping_blocks` 允许多选，不能相加当商品数。
+- `entry_supported` 只表示这个来源有对应的平台入口。没有入口、当天无合格行、主动只看某个平台的结果要分别表述。平台对比前保留首次请求的范围与分页记录，遇有跳转、登录要求或限流应中止该来源。
+
 ## 按编号回查，减少模型输入
 
 沿用上面的目录和首次回执摘要。以下命令全部离线运行。第一条只输出分组计数和首选编号。首选与 `picks` 使用相同规则，最多展示八个。`candidate` 还包含文案重复和超过阅读名额的普通线索，不含暂停及带条件的记录。第二条只列拼多多的编号，`--offset 8` 可翻页。同样可查 `candidate`、`held`、`assortment` 或 `previous_day_22_24` 等已出现的原因。

@@ -18,6 +18,34 @@ def pages(*rows, stamp=STAMP):
 
 
 class Reader(unittest.TestCase):
+    def test_channels_skip_unrelated_product_and_other_date(self):
+        kettle = dict(record(1), platform="pdd", title="WP980PRO 即热电热水瓶")
+        mixed = dict(record(2, hold=["price_type"]), platform="pdd", title="1T/2T 固态硬盘")
+        old = dict(record(3, PREV, hold=["different_day"]), platform="jd")
+        data = pages(kettle, mixed, old, record(4), record(4))
+        report, refs = reader.channels(data)
+        pdd, jd, tb, dy = (report["platforms"][k] for k in ("pdd", "jd", "tb", "dy"))
+        self.assertEqual((pdd["same_date"], pdd["page_ok"], pdd["part_match"]), (2, 1, 0))
+        self.assertEqual(jd["by_state"], {"other_date": 1})
+        self.assertTrue(jd["entry_supported"])
+        self.assertFalse(dy["entry_supported"])
+        self.assertEqual((tb["distinct"], tb["selected"]), (1, 1))
+        self.assertEqual(refs["pdd"]["part_blocked"], [(0, 0)])
+        self.assertEqual(reader.build(data, reason="pdd/part_blocked")["refs"], [(0, 0)])
+        self.assertEqual(reader.build(data, reason="dy/selected")["total"], 0)
+        for query in ("pdd/", "pdd/part_blocked/x", "bogus/selected"):
+            with self.assertRaises(ValueError):
+                reader.build(data, reason=query)
+
+    def test_channels_count_whole_paused_group_without_using_quote(self):
+        data = pages(record(1, price=8888800),
+                     dict(record(2, price=130000), title="示例白色款 RTX 5070 12GB 独立显卡"))
+        info, groups = reader.channels(data)
+        rows = info["platforms"]["tb"]
+        self.assertEqual((rows["part_match"], rows["ordinary"], rows["selected"]), (2, 0, 0))
+        self.assertEqual(groups["tb"]["paused"], [(0, 0), (0, 1)])
+        self.assertEqual(info["verified_checkout"], 0)
+
     def test_skip_previous_or_current_abnormal_display(self):
         for old_price, price, side in ((8888800, 150000, "previous"), (150000, 8888800, "current")):
             prior = pages(record(1, PREV, price=old_price), stamp=PREV)

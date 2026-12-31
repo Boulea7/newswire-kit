@@ -87,6 +87,62 @@ def link_comparison(groups, last, first, flags):
     return dict(previous=len(old), counts=dict(counts)), pairs
 
 
+def channels(pages):
+    """First exclusion for each platform. A clean page can still describe an unrelated product."""
+    stats = dc.report(pages)
+    pool, allocated = pp.allocate(pages, stats)
+    rejected = {tuple(item["refs"][0]): set(item["reasons"]) for item in pool["held"]}
+    selected = {tuple(x["ref"]) for group in allocated["picks"].values() for x in group}
+    waiting = {tuple(x["ref"]): name for name in ("paused", "conditional") for x in allocated[name]}
+    review = {tuple(x["ref"]) for x in allocated["second_look"]}
+    markets = (*pp.PLATFORMS[1:], "dy")
+    keys = ("distinct", "same_date", "page_ok", "part_match", "ordinary", "selected", "second_look")
+    data = {k: dict.fromkeys(keys, 0) for k in markets}
+    first = {k: defaultdict(list) for k in markets}
+    signals = {k: Counter() for k in markets}
+    for row in stats["rows"]:
+        anchor = tuple(row["appearances"][0])
+        market = row["platform"]
+        rec = data[market]
+        rec["distinct"] += 1
+        if "different_day" in row["hold"]:
+            state = "other_date"
+        else:
+            rec["same_date"] += 1
+            if row["hold"]:
+                state = "page_blocked"
+            else:
+                rec["page_ok"] += 1
+                if anchor in rejected:
+                    state = "part_blocked"
+                else:
+                    rec["part_match"] += 1
+                    if anchor in waiting:
+                        state = waiting[anchor]
+                    else:
+                        rec["ordinary"] += 1
+                        if anchor in selected:
+                            state = "selected"
+                            rec["selected"] += 1
+                        else:
+                            state = "repeat_or_limit"
+        first[market][state].append(anchor)
+        if anchor in review:
+            rec["second_look"] += 1
+        if state in {"part_blocked", "page_blocked"}:
+            signals[market].update(set(row["hold"]) | rejected.get(anchor, set()))
+    need(sum(x["part_match"] for x in data.values()) == pool["candidates"] and
+         sum(x["page_ok"] for x in data.values()) == stats["same_day_display"] and
+         sum(x["selected"] for x in data.values()) == len(selected), "inconsistent channel counts")
+    for k, counts in data.items():
+        counts["entry_supported"] = k != "dy"
+        counts["by_state"] = {key: len(refs) for key, refs in first[k].items()}
+        counts["overlapping_blocks"] = dict(signals[k])
+        need(sum(counts["by_state"].values()) == counts["distinct"], "lost a row")
+    return dict(kind="platform_screen", cutoff=pages[0]["cutoff"], platforms=data,
+                verified_checkout=0, publishable_prices=0), first
+
+
 def build(pages, refs=(), previous=None, reason=None, skip=0):
     need(len(refs) <= LIMIT and len(set(refs)) == len(refs), "duplicate or too many references")
     need(type(skip) is int and 0 <= skip <= 10000 and (reason or not skip), "offset requires filter")
@@ -132,6 +188,12 @@ def build(pages, refs=(), previous=None, reason=None, skip=0):
             index[why].append(anchor)
     if not refs:
         if reason:
+            if "/" in reason:
+                platform, which = reason.split("/", 1)
+                need(which in {"other_date", "page_blocked", "part_blocked", "paused", "conditional",
+                               "repeat_or_limit", "selected"} and platform in (*pp.PLATFORMS[1:], "dy"),
+                     "unknown channel or state")
+                index[reason] = channels(pages)[1][platform][which]
             need(reason in index or reason in {"jd", "pdd", "tb", "dy", "today", "previous_day_22_24",
                                               "candidate", "repeat_description", "held", "earlier",
                                               "paused", "conditional", "second_look"},
@@ -178,6 +240,7 @@ def main():
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--show", nargs="+", metavar="PAGE:CARD")
     mode.add_argument("--list", dest="reason", metavar="FILTER")
+    mode.add_argument("--channels", action="store_true", help="separate page, product and offer checks")
     cli.add_argument("--offset", type=int, default=0)
     args = cli.parse_args()
     try:
@@ -186,7 +249,11 @@ def main():
         if args.previous:
             prior, _ = pp.replay(Path(args.previous[0]), args.previous[1])
         refs = [parse_ref(x) for x in args.show or ()]
-        report = build(pages, refs, prior, args.reason, args.offset)
+        if args.channels:
+            need(not args.offset and prior is None, "single archive without offset required")
+            report = channels(pages)[0]
+        else:
+            report = build(pages, refs, prior, args.reason, args.offset)
         print(pp.encode(report).decode(), end="")
     except (OSError, KeyError, TypeError, ValueError, EOFError, zlib.error):
         cli.error("unavailable selection, changed archive or invalid comparison")
