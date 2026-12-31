@@ -32,13 +32,30 @@ def fields(row):
     return data
 
 
-def link_comparison(groups, last, first):
+def decisions(pages, stats):
+    queue, review = pp.allocate(pages, stats)
+    flags = {tuple(r["refs"][0]): set(r["reasons"]) for r in queue["held"]}
+    screened = {}
+    for key in ("paused", "conditional"):
+        for item in review[key]:
+            anchor = tuple(item["ref"])
+            screened[anchor] = key
+            flags[anchor] = set(item["signals"])
+    for item in review["second_look"]:
+        screened[tuple(item["ref"])] = "second_look"
+    warnings = {tuple(x["ref"]): x["warnings"] for x in queue["ordinary_notes"]}
+    return review, flags, screened, warnings
+
+
+def link_comparison(groups, last, first, flags):
     """Compare repeat descriptions only. Never infer a platform SKU from a tracking link."""
     need(len({p["cutoff"] for p in last}) == 1, "mixed earlier cutoffs")
     before = instant(last[0]["cutoff"])
     need(before.date()+timedelta(days=1) == first.date()
          and all(instant(p["available"]) < first for p in last), "previous day required")
-    old = [r for r in dc.report(last)["rows"] if not r["hold"]]
+    prior = dc.report(last)
+    _, old_flags, _, old_warnings = decisions(last, prior)
+    old = [r for r in prior["rows"] if not r["hold"]]
     lookup = {pq.identity(x): x for x in groups}
     counts = Counter()
     pairs = {}
@@ -51,12 +68,22 @@ def link_comparison(groups, last, first):
             counts["now_held"] += 1
         else:
             link = current["link_fingerprint"] == row["link_fingerprint"]
-            unchanged = current["price_fen"] == row["price_fen"]
             counts["description_repeated"] += 1
-            counts["same_amount" if unchanged else "different_amount"] += 1
             counts["same_link" if link else "different_link"] += 1
-            pairs[key] = dict(previous_ref=row["appearances"][0], observed=row["observed"],
-                              display_fen=row["price_fen"], same_link=link, same_amount=unchanged)
+            anchor = tuple(row["appearances"][0])
+            earlier = old_flags.get(anchor)
+            later = flags.get(tuple(current["appearances"][0]))
+            match = dict(previous_ref=list(anchor), observed=row["observed"], same_link=link)
+            if anchor in old_warnings:
+                match["previous_warnings"] = old_warnings[anchor]
+            if earlier or later:
+                counts["amount_withheld"] += 1
+                match["withheld"] = dict(previous=sorted(earlier or ()), current=sorted(later or ()))
+            else:
+                unchanged = current["price_fen"] == row["price_fen"]
+                counts["same_amount" if unchanged else "different_amount"] += 1
+                match.update(display_fen=row["price_fen"], same_amount=unchanged)
+            pairs[key] = match
     return dict(previous=len(old), counts=dict(counts)), pairs
 
 
@@ -66,23 +93,14 @@ def build(pages, refs=(), previous=None, reason=None, skip=0):
     need(not (refs and reason), "incompatible selections")
     stats = dc.report(pages)
     rows = stats["rows"]
-    queue, review = pp.allocate(pages, stats)
-    flags = {tuple(r["refs"][0]): set(r["reasons"]) for r in queue["held"]}
-    screened = {}
-    for key in ("paused", "conditional"):
-        for item in review[key]:
-            anchor = tuple(item["ref"])
-            screened[anchor] = key
-            flags[anchor] = set(item["signals"])
-    for item in review["second_look"]:
-        screened[tuple(item["ref"])] = "second_look"
+    review, flags, screened, warnings = decisions(pages, stats)
     report = dict(kind="untrusted_public_display", cutoff=pages[0]["cutoff"], verified_checkout=0,
                   publishable_prices=0)
     prior = {}
     if previous is not None:
         first = min(instant(p["received"]) for p in pages)
         need(first.date() == instant(pages[0]["cutoff"]).date(), "comparison spans calendar days")
-        report["repeat"], prior = link_comparison(rows, previous, first)
+        report["repeat"], prior = link_comparison(rows, previous, first, flags)
     groups, index = {}, defaultdict(list)
     midnight = instant(pages[0]["cutoff"]).replace(hour=0, minute=0, second=0, microsecond=0)
     bands = Counter()
@@ -108,6 +126,8 @@ def build(pages, refs=(), previous=None, reason=None, skip=0):
             index[screened[anchor]].append(anchor)
         if pq.identity(row) in prior:
             index["repeat_description"].append(anchor)
+        for why in warnings.get(anchor, ()):
+            index[why].append(anchor)
         for why in reasons:
             index[why].append(anchor)
     if not refs:
@@ -133,6 +153,8 @@ def build(pages, refs=(), previous=None, reason=None, skip=0):
                            observed=individual["observed"], display_fen=individual["price_fen"],
                            source=page["url"], issues=reasons, literal_fields=fields(individual))
         anchor = tuple(row["appearances"][0])
+        if anchor in warnings:
+            observation["warnings"] = warnings[anchor]
         if anchor in screened:
             observation["review"] = screened[anchor]
         if "price_type" in individual["hold"]:

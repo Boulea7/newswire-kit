@@ -345,6 +345,8 @@ def allocate(pages, stats, limit=2):
     # does not get another slot, even when another shop shows a different amount.
     pools, clusters, paused, conditional = {}, {}, [], []
     omitted = Counter()
+    amounts = {}
+    review["ordinary_notes"] = []
     for row in records:
         r = row["observation"]
         market, family = row["bucket"][:2]
@@ -353,7 +355,10 @@ def allocate(pages, stats, limit=2):
             group = paused if row["pause"] else conditional
             group.append(dict(ref=ref, group=row["bucket"], signals=sorted(row["signals"])))
             continue
+        if row["signals"]:
+            review["ordinary_notes"].append(dict(ref=ref, warnings=sorted(row["signals"])))
         key = (row["bucket"], row["description"])
+        amounts.setdefault(key, set()).add(r["display_fen"])
         if key in clusters:
             clusters[key].append(ref)
             continue
@@ -377,6 +382,9 @@ def allocate(pages, stats, limit=2):
     result = dict(picks=pools, omitted=dict(omitted), screening=screen, paused=paused,
                   conditional=conditional, duplicate_refs=copies,
                   second_look=price_screen.second_look(pages, review["held"]))
+    varied = [refs for key, refs in clusters.items() if len(amounts[key]) > 1]
+    if varied:
+        result["different_display_refs"] = varied
     return review, result
 
 
@@ -433,7 +441,7 @@ def short_index(data):
         return grouped
 
     stats = data["screening"]
-    return dict(kind="unverified_display_index", cutoff=data["cutoff"],
+    out = dict(kind="unverified_display_index", cutoff=data["cutoff"],
                 platforms={k:v["current"] for k,v in data["platforms"].items()},
                 issues=dict(Counter(k for row in data["queries"] for k in row["issues"])),
                 counts={k:stats[k] for k in ("same_day", "candidates", "selected", "pause",
@@ -442,6 +450,11 @@ def short_index(data):
                 paused=review(data["paused"]), conditional=review(data["conditional"]),
                 second_look=[addr(x) for x in data["second_look"]],
                 verified_checkout=0, publishable_prices=0)
+    if data.get("different_display_refs"):
+        # These groups intersect picks. Keep each group even if its head missed the cap.
+        out["different_display_refs"] = [["%d:%d" % tuple(ref) for ref in refs]
+                                         for refs in data["different_display_refs"]]
+    return out
 
 
 def main(argv=None):

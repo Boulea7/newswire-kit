@@ -18,6 +18,65 @@ def pages(*rows, stamp=STAMP):
 
 
 class Reader(unittest.TestCase):
+    def test_skip_previous_or_current_abnormal_display(self):
+        for old_price, price, side in ((8888800, 150000, "previous"), (150000, 8888800, "current")):
+            prior = pages(record(1, PREV, price=old_price), stamp=PREV)
+            data = pages(record(1, price=price))
+            out = reader.build(data, [(0, 0)], prior)
+            self.assertEqual(out["repeat"]["counts"], dict(description_repeated=1,
+                             same_link=1, amount_withheld=1))
+            match = out["observations"][0]["repeat_description"]
+            self.assertIn("repeated_digits", match["withheld"][side])
+            self.assertNotIn("display_fen", match)
+            self.assertNotIn("same_amount", match)
+            self.assertEqual(reader.build(data, previous=prior, reason="repeat_description")["total"], 1)
+
+    def test_compare_requires_model_check_and_ordinary_terms(self):
+        row = dict(record(1), title="百补 RTX 5070 12GB 显卡")
+        old = pages(dict(row, observed=PREV), stamp=PREV)
+        data = pages(row)
+        for case in (old, data):
+            out = reader.build(data, [(0, 0)], old)
+            match = out["observations"][0]["repeat_description"]
+            self.assertNotIn("display_fen", match)
+            self.assertNotIn("same_amount", match)
+            self.assertIn("promotion_terms", match["withheld"]["current"])
+            self.assertIn("promotion_terms", match["withheld"]["previous"])
+            case[0]["url"] = case[0]["url"].replace("5070", "5090")
+            mismatch = reader.build(data, [(0, 0)], old)["observations"][0]["repeat_description"]
+            self.assertNotIn("display_fen", mismatch)
+            self.assertNotIn("same_amount", mismatch)
+            side = "previous" if case is old else "current"
+            self.assertNotIn("promotion_terms", mismatch["withheld"][side])
+            self.assertTrue(mismatch["withheld"][side])
+            case[0]["url"] = URL
+
+    def test_ordinary_cautions_follow_copies_and_limit(self):
+        records = [record(0), record(1)] + [dict(record(n), title=f"甲{n} RTX 5070 显卡 12GB")
+                                            for n in range(2, 5)]
+        group = pages(*records)
+        first = reader.build(group)
+        self.assertEqual(first["filters"]["candidate"], 5)
+        self.assertEqual(first["filters"]["syndicated_description"], 2)
+        self.assertEqual(len(first["first"]), 2)
+        repeated = reader.build(group + group, [(0, 0), (1, 1)])
+        for item in repeated["observations"]:
+            self.assertEqual(item["warnings"], ["syndicated_description"])
+            self.assertFalse(item["issues"])
+        cpu = pages(*[dict(record(n), title=f"锐龙 9600X 演示{n} CPU 处理器") for n in range(4)])
+        cpu[0]["url"] = URL.replace("gpu", "cpu").replace("RTX+5070", "9600X")
+        self.assertEqual(reader.build(cpu, reason="package_missing")["total"], 4)
+        obs = reader.build(cpu, [(0, 3)])["observations"][0]
+        self.assertEqual(obs["warnings"], ["package_missing"])
+        self.assertFalse(obs["issues"])
+
+    def test_single_store_cautions_on_both_sides(self):
+        prior = pages(record(1, PREV), stamp=PREV)
+        out = reader.build(pages(record(1)), [(0, 0)], prior)["observations"][0]
+        self.assertEqual(out["warnings"], ["single_seller"])
+        self.assertEqual(out["repeat_description"]["previous_warnings"], ["single_seller"])
+        self.assertTrue(out["repeat_description"]["same_amount"])
+
     def test_minimal_and_continuation(self):
         data = pages(*(record(i) for i in range(12)))
         out = reader.build(data)

@@ -58,6 +58,26 @@ def read(blob, q=Q):
 
 
 class ReadPages(unittest.TestCase):
+    def test_index_only_repeats_groups_with_different_displays(self):
+        for prices, expected in (((1520, 1550), [["0:0", "0:1"]]), ((1500, 1500), [])):
+            cards = "".join(card(i, p, "同文案 RTX 5070 12GB 显卡") for i, p in enumerate(prices))
+            page = read(body(Q, cards, 2))[0]
+            out = pp.short_index(pp.summarize([page], {Q: [(0, False)]}))
+            self.assertEqual(out.get("different_display_refs", []), expected)
+            self.assertEqual(out["counts"]["selected"], 1)
+            self.assertEqual(out["counts"]["repeated"], 1)
+            self.assertNotIn("同文案", str(out))
+            self.assertNotIn("1520", str(out))
+            self.assertNotIn("1550", str(out))
+
+    def test_different_displays_beyond_slot(self):
+        cards = card(1, 1510, "首条 RTX 5070 12GB 显卡")
+        cards += card(2, 1550, "另一款 RTX 5070 12GB 显卡") + card(3, 1580, "另一款 RTX 5070 12GB 显卡")
+        page = read(body(Q, cards, 3))[0]
+        out = pp.short_index(pp.summarize([page], {Q: [(0, False)]}, limit=1))
+        self.assertEqual(out["picks"], {"RTX5070": ["0:0"]})
+        self.assertEqual(out["different_display_refs"], [["0:1", "0:2"]])
+
     def test_no_network_plan_and_fixed_catalog(self):
         with patch.object(pp.quote_http, "_get_checked", side_effect=AssertionError), redirect_stdout(io.StringIO()) as fp:
             self.assertEqual(pp.main([]), 0)
