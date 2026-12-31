@@ -31,8 +31,21 @@ def plan(owners):
     return links
 
 
-def capture(directory, owners, cutoff):
-    links = plan(owners)
+def _capture(directory, owners, cutoff, *, revisions=False, notes=False):
+    if notes:
+        from .hub_diff import target, validate
+        if revisions or not 1 <= len(owners) <= 12:
+            raise ValueError("expected 1-12 pinned change pages")
+        links = [target(item) for item in owners]
+    elif revisions:
+        from .hub_history import target, validate
+        if not 1 <= len(owners) <= 40:
+            raise ValueError("expected 1-40 pinned commits")
+        links = [target(item) for item in owners]
+    else:
+        links = plan(owners)
+    if len(set(links)) != len(links):
+        raise ValueError("repeated target")
     deadline = parse_time(cutoff)
     start = now()
     if not 0 < (deadline - start).total_seconds() <= 86400:
@@ -48,7 +61,10 @@ def capture(directory, owners, cutoff):
             handle.write(raw)
         pins[name] = hashlib.sha256(raw).hexdigest()
 
-    save("intent.json", dict(kind="hub_public_author_metadata_v1", targets=links,
+    kind = "public_hub_commits_metadata_only" if revisions else "hub_public_author_metadata_v1"
+    if notes:
+        kind = "public_hub_revision_notes_only"
+    save("intent.json", dict(kind=kind, targets=links,
                              started_at=start.isoformat(), cutoff=cutoff))
 
     def get(url, filename, owner=None):
@@ -58,7 +74,10 @@ def capture(directory, owners, cutoff):
         record = dict(url=url, start=begin.isoformat(), status="incomplete")
         requests.append(record)
         try:
-            raw, mime, server = quote_http._get_checked(ENDPOINT if owner else RULES, model_author=owner)
+            if (revisions or notes) and owner is not None:
+                raw, mime, server = quote_http._get_checked(target(owner))
+            else:
+                raw, mime, server = quote_http._get_checked(ENDPOINT if owner else RULES, model_author=owner)
             record.update(http=200, mime=mime, server_date=server[:64])
             if now() >= deadline:
                 raise ValueError("past cutoff")
@@ -66,14 +85,22 @@ def capture(directory, owners, cutoff):
                 if mime != "text/plain":
                     raise ValueError("unexpected policy format")
                 result = quote_http.rules(raw)
+            elif notes:
+                if mime != "text/html":
+                    raise ValueError("expected commit page")
+                validate(raw, owner)
+                result = None
             else:
                 if mime != "application/json":
                     raise ValueError("expected JSON")
                 rows = decode(raw.decode("utf-8"))
-                if not isinstance(rows, list) or len(rows) > 15:
-                    raise ValueError("unexpected response shape")
-                for item in rows:
-                    release_watch._row(item, owner, now())
+                if revisions:
+                    validate(rows, owner, now())
+                else:
+                    if not isinstance(rows, list) or len(rows) > 15:
+                        raise ValueError("unexpected response shape")
+                    for item in rows:
+                        release_watch._row(item, owner, now())
                 result = None
             save(filename, raw)
             record.update(status="ok", sha256=pins[filename])
@@ -102,14 +129,20 @@ def capture(directory, owners, cutoff):
         # Do not continue on the same host after any error or unrecognised response.
     save("requests.json", requests)
     ready = now()
+    if ready >= deadline and failure is None:
+        failure = "LateBatch"
     manifest = dict(files=pins, available=ready.isoformat(), failure=failure)
     write_text(directory / "integrity.json", json.dumps(manifest, sort_keys=True) + "\n")
-    result = release_watch.inspect([directory], cutoff, limit=1)
-    return dict(complete=not failure and not result["issues"] and len(result["pages"]) == len(owners),
-                owners=len(owners), validated=len(result["pages"]), observed=result["observed"],
-                available=ready.isoformat(), failure=failure,
+    return dict(available=ready.isoformat(), failure=failure,
                 failed_http=next((r["http"] for r in requests if r.get("http", 200) != 200), None),
                 manifest_sha256=hashlib.sha256((directory / "integrity.json").read_bytes()).hexdigest())
+
+
+def capture(directory, owners, cutoff):
+    saved = _capture(directory, owners, cutoff)
+    result = release_watch.inspect([directory], cutoff, limit=1)
+    return dict(complete=not saved["failure"] and not result["issues"] and len(result["pages"]) == len(owners),
+                owners=len(owners), validated=len(result["pages"]), observed=result["observed"], **saved)
 
 
 def main(argv=None):

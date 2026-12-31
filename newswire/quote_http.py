@@ -97,7 +97,11 @@ def _get_checked(url, *, result_query=None, model_author=None):
                 raise fetch.FetchError("stopped", response.status, fetch._retry(response.getheader("Retry-After")))
             mime = response.getheader("Content-Type", "").partition(";")[0].lower().strip()
             server = response.getheader("Date", "")
-            raw, _ = fetch._body(response, MAX_BYTES, False, None, budget)
+            # The public change viewer includes highlighted markup. This exception
+            # applies to revision HTML only, never to a model or file endpoint.
+            diff = (host == "huggingface.co" and mime == "text/html"
+                    and re.fullmatch(r"/[\w.-]{1,96}/[\w.-]{1,96}/commit/[a-f0-9]{40}", path, re.ASCII))
+            raw, _ = fetch._body(response, 4_000_000 if diff else MAX_BYTES, False, None, budget)
             return raw, mime, server
     finally:
         connection.close()
