@@ -70,9 +70,13 @@ def get(url):
         conn.close()
 
 
-def _get_checked(url, *, result_query=None):
+def _get_checked(url, *, result_query=None, model_author=None):
     """One bounded retrieval after the caller validates its fixed catalog and access rules."""
     host, port, path = fetch._target(url)
+    if model_author is not None:
+        require(result_query is None and url == "https://huggingface.co/api/models",
+                "wrong author endpoint")
+        path += "?" + author_query(model_author)
     if result_query is not None:
         require(url == "https://rmperday.com/deals"
                 and re.fullmatch(r"category=(?:gpu|cpu|ssd|memory)(?:&[a-z_]{1,15}=[A-Za-z0-9+]{1,24}){1,8}",
@@ -97,3 +101,12 @@ def _get_checked(url, *, result_query=None):
             return raw, mime, server
     finally:
         connection.close()
+
+
+def author_query(author):
+    """A fixed Hub query. Do not relax the general-purpose feed URL allowlist."""
+    require(isinstance(author, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}", author)
+            and ".." not in author and not author.endswith("."), "invalid Hub author")
+    fields = ("createdAt", "lastModified", "sha", "gated", "private", "disabled", "pipeline_tag", "safetensors")
+    return (f"author={author}&sort=lastModified&direction=-1&limit=15&"
+            + "&".join("expand=" + field for field in fields))
