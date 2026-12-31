@@ -17,6 +17,18 @@ def batch(*items, category="gpu", query="RTX+5070"):
 
 
 class Screen(unittest.TestCase):
+    def test_negative_words_do_not_identify_pack_or_drive_length(self):
+        for text in ("非盒装", "不是原盒", "无原包", "非散片", "散装除外", "盒装 非散片", "NOT TRAY",
+                     "非原厂盒装", "非原厂 盒装", "UNBOXED"):
+            self.assertEqual(price_screen.details("cpu", "9600X " + text), ("", {"package_ambiguous"}), text)
+        for text in ("非2280", "2230 除外", "不支持 2242", "2280 非2230", "不支持 M.2 2280", "非M2-2280"):
+            self.assertEqual(price_screen.details("ssd", "SN7100 " + text), ("", {"form_ambiguous"}), text)
+        self.assertEqual(price_screen.details("cpu", "无核显 盒装"), ("box", set()))
+        self.assertEqual(price_screen.details("cpu", "散片"), ("tray", set()))
+        self.assertEqual(price_screen.details("ssd", "2280"), ("2280", set()))
+        items = batch(card(1, 65000, title="锐龙 9600X 非盒装处理器"), category="cpu", query="9600X")
+        self.assertEqual(price_screen.screen(items, "package_ambiguous")["pause"], 1)
+
     def test_round_number_and_seller_not_three_votes(self):
         items = batch(*(card(i, 8888800, shop="One") for i in range(3)))
         r = price_screen.screen(items, "pause")

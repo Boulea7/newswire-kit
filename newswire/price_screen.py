@@ -14,7 +14,8 @@ from .display_cards import need
 REPEATS = re.compile(r"([1-9])\1{4,}")
 FORM = re.compile(r"(?<!\d)(2230|2242|2260|2280|22110)(?!\d)")
 PLATFORMS = ("jd", "tb", "pdd", "dy")
-HARD = ("repeated_digits", "flat_seller", "wide_spread", "format_conflict", "package_conflict")
+HARD = ("repeated_digits", "flat_seller", "wide_spread", "format_conflict", "package_conflict",
+        "package_ambiguous", "form_ambiguous")
 CONDITIONS = ("import_terms", "promotion_terms", "variant_choice", "bundle_terms")
 SOFT = ("single_seller", "syndicated_description", "form_missing", "package_missing") + CONDITIONS
 # Strip only the separator between two spellings of one manufacturer.
@@ -24,6 +25,13 @@ ALIASES = {
     "ssd": (("SAMSUNG", "三星"), ("WD", "西数"), ("ACER", "宏碁")),
 }
 SERIES = pq.BINS + ("雪狼", "黑狼", "雪狐", "水神", "星夜", "月白", "曜夜")
+PACK = r"散片|散装|散U|TRAY|原盒|盒装|原包|BOXED"
+
+
+def negative(text, term):
+    # Do not resolve a negative statement into a positive configuration.
+    return bool(re.search(r"(?:非|不是|并非|不含|不带|不支持|不适用|排除|不选|无|除外|(?<![A-Z])(?:NOT|NO|UN))"
+                          rf"[\s:：-]*(?:(?:原厂|零售|M[.]?2)[\s:：-]*)?(?:{term})|(?:{term})\s*(?:除外|不适用|不支持)", text, re.I))
 
 
 def details(category, text, shop=""):
@@ -31,14 +39,18 @@ def details(category, text, shop=""):
     option = ""
     if category == "ssd":
         formats = set(FORM.findall(text))
-        if len(formats) != 1:
+        if formats and negative(text, FORM.pattern):
+            alerts.add("form_ambiguous")
+        elif len(formats) != 1:
             alerts.add("form_missing" if not formats else "format_conflict")
         else:
             option = next(iter(formats))
     if category == "cpu":
         tray = bool(re.search(r"散片|散装|散U|TRAY", text))
         box = bool(re.search(r"原盒|盒装|原包|BOXED", text))
-        if tray == box:
+        if negative(text, PACK):
+            alerts.add("package_ambiguous")
+        elif tray == box:
             alerts.add("package_conflict" if tray else "package_missing")
         else:
             option = "tray" if tray else "box"
