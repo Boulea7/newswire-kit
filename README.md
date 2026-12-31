@@ -48,6 +48,8 @@ The loopback feed server is documented in [`docs/serve.md`](docs/serve.md). It i
 
 [CFM 内存条与固态周报](docs/weekly-memory.md)按报价周核对美元价、涨跌和高低点，过一天只在长版回放保留数字。
 
+跨月时，先[按来源时区排查缺页](docs/archive-months.md)，避免月初漏掉前一天的报道。
+
 [常规栏目巡查](docs/channel-news.md)用少量正文预算追踪供货、改版和售后。给盲评编辑导出截稿前封存的材料，事后追查另存。
 
 [无手机采价](docs/public-prices.md)用一次公开检索生成候选和缺项，支持原页存档与离线重放。先查六组，检查日期、覆盖渠道和翻页缺口，再决定是否扩大范围。[按平台读活动稿](docs/promotion-sections.md)可以从已保存的文章中查历史原价。
