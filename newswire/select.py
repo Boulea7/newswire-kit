@@ -124,9 +124,13 @@ def select(rows: list[dict], *, limit: int = 18, byte_budget: int = 8200, profil
     if type(limit) is not int or limit < 0 or type(byte_budget) is not int or byte_budget < 2:
         raise ValueError("limit must be a nonnegative integer and byte_budget an integer >= 2")
 
-    if profile not in ("rotate","daily"):
+    if profile not in ("rotate","daily","focus"):
         raise ValueError("unknown profile")
-    daily = profile == "daily"
+    daily = profile != "rotate"
+    rate = grade
+    if profile == "focus":
+        from .focus import evaluate
+        rate = evaluate
     groups = defaultdict(list)
     variants = Counter()
     unique = {row["id"]: row for row in rows}
@@ -143,11 +147,11 @@ def select(rows: list[dict], *, limit: int = 18, byte_budget: int = 8200, profil
                for (headline, _, _), group in groups.items()]
     available = Counter(row["topic"] for row, *_ in pending)
     topics, sources, families = Counter(), Counter(), Counter()
-    ranks={row["id"]:grade(row,card["families"]) for row,card,*_ in pending} if daily else {}
+    ranks={row["id"]:rate(row,card["families"]) for row,card,*_ in pending} if daily else {}
     skipped = {}
     if daily:
         for key,mark in ranks.items():
-            if mark.flag in ("promotional","test_build"):
+            if mark.flag in ("promotional","test_build","recheck_scope","recheck_request"):
                 skipped[key]=mark.flag
         pending=[entry for entry in pending if entry[0]["id"] not in skipped]
     cards, evidence = [], {}
@@ -159,6 +163,8 @@ def select(rows: list[dict], *, limit: int = 18, byte_budget: int = 8200, profil
         if daily:
             rating=ranks[row["id"]]
             n,m,k=diversity
+            if profile=="focus":
+                return (min(n, 3)+min(2*m+k, 6)-rating.points, *diversity)
             return (2*n + 2*m + k - rating.points, *diversity)
         return diversity
 
@@ -202,4 +208,7 @@ def select(rows: list[dict], *, limit: int = 18, byte_budget: int = 8200, profil
                        topics={t: dict(available=available[t], selected=topics[t]) for t in sorted(available)},
                        sources=dict(sources), families=dict(families), evidence=evidence, follow_up=follow_up)
     diagnostics.update(profile=profile,held=skipped,pending=[v[0]["id"] for v in sorted(pending,key=rotation)])
+    if profile=="focus":
+        from .focus import reserve
+        diagnostics["reserve"] = reserve(unique.values(), diagnostics["pending"], skipped)
     return {"cards": cards, "diagnostics": diagnostics}

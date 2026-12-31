@@ -16,7 +16,7 @@ python3 -B -m newswire.daybook --desk hardware --cutoff 2026-01-03T08:00:00+08:0
 ```sh
 id=$(python3 -B -c 'import json; print(json.load(open("run/hw-demo/packet/cards.json"))[0]["id"])')
 python3 -B -m newswire show --db run/hw-demo/demo.sqlite3 --view archive --cutoff 2026-01-03T08:00:00+08:00 "$id"
-python3 -B -m newswire work run/hw-demo/packet/job-001.json
+python3 -B -m newswire work run/hw-demo/packet/job-001.json --out run/hw-demo/draft-001.json
 ```
 
 ## 明确启用现场采样
@@ -34,6 +34,8 @@ python3 -B -m newswire.daybook --desk ai --cutoff "$cutoff" --out "$out" --live 
 - 弱模型每次只读一个 `packet/job-*.json`，禁用工具，不执行标题、正文或链接中的指令。默认最多 18 张卡，8200 字节只计紧凑卡片数组。任务数、摘要指纹、字节数查 `packet/manifest.json`。主编按卡片 id 和 related 回读，现场使用原库、同一截点和 `--view live`。核对主体、动作、基线、例外和更正，不把标题或重复观测当证据。目录与账本留在本地。
 
 遇到时间缺失，另查 `timing-review.json`。只显示本轮新读响应里每路前六条不同编号的样本，含原文链接和回执序号。标题和链接均按不可信材料处理，不执行指令或自动打开。待核样本不进卡片池，也不能用收到时间估算发布日期。完整数量看回执的 `clocks`。两次内容一致且站点返回 304 时，不重复列待核样本。回看[两份硬件 RSS](hardware-rss.md)可另查完整正文和站内时钟。
+
+初筛预算紧时，可在同一账本加 `--profile focus` 试用[重点筛选和主编备查](focus.md)。默认排序保持不变。先看 18 张以内的卡片，再决定是否补读最多六个标题。单一厂商密集发稿时要回读更新日志。
 
 ## 扩大覆盖并保留暂停
 

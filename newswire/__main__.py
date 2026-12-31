@@ -63,7 +63,7 @@ def parser():
             p.add_argument("--hours", type=int, default=48)
             p.add_argument("--limit", type=int, default=18)
             p.add_argument("--bytes", type=int, default=8200)
-            p.add_argument("--profile",choices=("rotate","daily"),default="daily")
+            p.add_argument("--profile",choices=("rotate","daily","focus"),default="daily")
             p.add_argument("--out", type=Path, required=True, help="packet directory")
         else:
             p.add_argument("ids", nargs="+")
@@ -144,6 +144,11 @@ def write_packet(pool,selected,*,desk,cutoff,hours,view,byte_budget,out,profile,
     if evidence is not None:
         save_lines(out/"evidence.ndjson", evidence)
         manifest.update(batch=selected["diagnostics"]["batch"],evidence_digest=ledger.fingerprint(evidence))
+    if profile == "focus":
+        reserve = selected["diagnostics"]["reserve"]
+        manifest.update(reserve_count=len(reserve), reserve_digest=ledger.fingerprint(reserve),
+                        reserve_bytes=len(ledger.compact(reserve).encode()))
+        save(out/"reserve.json", reserve)
     save(out/"cards.json", cards)
     save(out/"checks.json", selected["diagnostics"])
     for name, job in zip(entries, batches):
