@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import zlib
 
-from . import part_queue as pq, public_prices as pp
+from . import part_queue as pq
 from .display_cards import need
 
 # These are review triggers, not a classifier of fictitious sellers or wrong prices.
@@ -15,7 +15,15 @@ REPEATS = re.compile(r"([1-9])\1{4,}")
 FORM = re.compile(r"(?<!\d)(2230|2242|2260|2280|22110)(?!\d)")
 PLATFORMS = ("jd", "tb", "pdd", "dy")
 HARD = ("repeated_digits", "flat_seller", "wide_spread", "format_conflict", "package_conflict")
-SOFT = ("single_seller", "syndicated_description", "form_missing", "package_missing", "import_terms")
+CONDITIONS = ("import_terms", "promotion_terms", "variant_choice", "bundle_terms")
+SOFT = ("single_seller", "syndicated_description", "form_missing", "package_missing") + CONDITIONS
+# Strip only the separator between two spellings of one manufacturer.
+ALIASES = {
+    "cpu": (("INTEL", "英特尔"), ("AMD", "超威")),
+    "gpu": (("ASUS", "华硕"), ("GIGABYTE", "技嘉"), ("MSI", "微星"), ("COLORFUL", "七彩虹")),
+    "ssd": (("SAMSUNG", "三星"), ("WD", "西数"), ("ACER", "宏碁")),
+}
+SERIES = pq.BINS + ("雪狼", "黑狼", "雪狐", "水神", "星夜", "月白", "曜夜")
 
 
 def details(category, text, shop=""):
@@ -36,13 +44,49 @@ def details(category, text, shop=""):
             option = "tray" if tray else "box"
     if re.search(r"保税|港版|海外版|日版|海淘|天猫国际|跨境|进口版", text + " " + shop):
         alerts.add("import_terms")
+    if "百补" in text or "百补" in shop or pq.OFFER.search(shop):
+        alerts.add("promotion_terms")
+    if category == "gpu" and sum(word in text for word in SERIES) > 1:
+        alerts.add("variant_choice")
+    if re.search(r"[两二三双23]件套|搭售|搭配主板|板卡套装|主板\s*[+＋]|[+＋]\s*主板", text):
+        alerts.add("bundle_terms")
     return option, alerts
 
 
-def screen(pages, why=None, offset=0):
-    """Compare like-labelled strata only. All output remains preliminary."""
-    need(type(offset) is int and 0 <= offset <= 10000 and (why or offset == 0), "bad offset")
-    need(why is None or why in HARD + SOFT + ("pause", "all"), "unknown signal")
+def second_look(pages, held):
+    """Near misses stay excluded. Never override source flags or infer a price."""
+    found = []
+    for note in held:
+        if note["reasons"] not in (["assortment"], ["no_type_cue"]):
+            continue
+        i, j = note["refs"][0]
+        raw = pages[i]["cards"][j]
+        item = pq.target(pages[i]["url"])
+        if not item or raw["hold"]:
+            continue
+        title = pq.norm(raw["title"])
+        if note["reasons"] == ["assortment"]:
+            for english, chinese in ALIASES.get(item[0], ()):
+                alias = rf"(?<![A-Z0-9]){english}\s*/\s*{chinese}|{chinese}\s*/\s*{english}(?![A-Z0-9])"
+                title = re.sub(alias, chinese, title)
+            if title == pq.norm(raw["title"]) or pq.checks(item, dict(raw, title=title)):
+                continue
+            reason = "brand_alias"
+        elif (item[0] == "gpu" and note["reasons"] == ["no_type_cue"]
+              and sum(bool(p.search(title)) for p in pq.GPU_BRANDS) == 1
+              and re.search(r"游戏卡|[单双三]风扇", title)
+              and not re.search(r"适配|替换|风扇套|散热器|配件|风扇组", title)):
+            reason = "board_cue"
+        else:
+            continue
+        _, flags = details(item[0], title + " " + pq.norm(raw["spec"]), pq.norm(raw["shop"]))
+        if not flags.intersection(CONDITIONS + HARD):
+            found.append(dict(ref=[i, j], reason=reason))
+    return found
+
+
+def classify(pages):
+    """Screen the full pool before applying any per-family reader limit."""
     original = pq.review_pool(pages)
     groups, sellers, copies = defaultdict(list), defaultdict(set), defaultdict(set)
     records = []
@@ -59,14 +103,15 @@ def screen(pages, why=None, offset=0):
             option, signals = details(category, title, seller)
             if amount % 100 == 0 and REPEATS.fullmatch(str(amount // 100)):
                 signals.add("repeated_digits")
+            terms = tuple(sorted(signals.intersection(CONDITIONS)))
             bucket = (market, family, observation["capacity_hint"] or "", option)
             identity = (market, seller, amount)
-            description = (market, title)
+            description = (market, pq.norm(raw["title"]), pq.norm(raw["spec"]))
             row = dict(ref=f"{page}:{card}", bucket=bucket, signals=signals, cents=amount,
-                       seller=identity, description=description)
+                       seller=identity, description=description, terms=terms, observation=observation)
             sellers[identity].add(title)
             copies[description].add(seller)
-            groups[bucket].append(row)
+            groups[bucket, terms].append(row)
             records.append(row)
     need(len(records) == original["candidates"], "observation accounting")
 
@@ -95,6 +140,14 @@ def screen(pages, why=None, offset=0):
                   one_seller_groups=sum(len({r["seller"][1] for r in g}) == 1 for g in groups.values()),
                   signals=dict(sorted(reasons.items())), pause=paused, other_review=len(records)-paused,
                   verified_checkout=0, publishable_prices=0)
+    return original, records, result
+
+
+def screen(pages, why=None, offset=0):
+    """Compare like-labelled strata only. All output remains preliminary."""
+    need(type(offset) is int and 0 <= offset <= 10000 and (why or offset == 0), "bad offset")
+    need(why is None or why in HARD + SOFT + ("pause", "all"), "unknown signal")
+    _, records, result = classify(pages)
     if why:
         matches = [r for r in records if why == "all" or why in r["signals"] or (why == "pause" and r["pause"])]
         result.update(filter=why, total=len(matches), offset=offset,
@@ -104,6 +157,8 @@ def screen(pages, why=None, offset=0):
 
 
 def main(argv=None):
+    from . import public_prices as pp
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--sha256", required=True)

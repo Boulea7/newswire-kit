@@ -14,7 +14,7 @@ import re
 import time
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-from . import article, display_cards as dc, fetch, part_queue, quote_http
+from . import article, display_cards as dc, fetch, part_queue, price_screen, quote_http
 from .display_cards import BASE, instant, need, unique
 
 RULES = BASE + "/robots.txt"
@@ -337,9 +337,52 @@ def replay(folder, pin):
     return pages, ledger
 
 
+def allocate(pages, stats, limit=2):
+    """Return the same review queue to both the collector and offline reader."""
+    need(type(limit) is int and 1 <= limit <= 20, "limit must be 1..20")
+    review, records, screen = price_screen.classify(pages)
+    # Keep the pool's platform, capacity and shop rotation. A duplicate description
+    # does not get another slot, even when another shop shows a different amount.
+    pools, clusters, paused, conditional = {}, {}, [], []
+    omitted = Counter()
+    for row in records:
+        r = row["observation"]
+        market, family = row["bucket"][:2]
+        ref = r["refs"][0]
+        if row["pause"] or row["terms"]:
+            group = paused if row["pause"] else conditional
+            group.append(dict(ref=ref, group=row["bucket"], signals=sorted(row["signals"])))
+            continue
+        key = (row["bucket"], row["description"])
+        if key in clusters:
+            clusters[key].append(ref)
+            continue
+        clusters[key] = [ref]
+        picks = pools.setdefault(family, [])
+        if len(picks) == limit:
+            omitted[family] += 1
+            continue
+        picks.append(dict(platform=market, hint=r["capacity_hint"], display_fen=r["display_fen"],
+                          observed=r["observed"], ref=ref, signals=sorted(row["signals"])))
+    copies = [refs for refs in clusters.values() if len(refs) > 1]
+    selected = sum(map(len, pools.values()))
+    repeated = sum(len(refs) - 1 for refs in copies)
+    need(len(paused) + len(conditional) + selected + repeated + sum(omitted.values())
+         == review["candidates"], "review counts disagree")
+    same_date = sum("different_day" not in r["hold"] for r in stats["rows"])
+    screen.update(same_date=same_date, page_held_on_date=same_date - review["same_day_display"],
+                  filtered=review["same_day_display"] - review["candidates"],
+                  selected=selected, repeated=repeated, limited=sum(omitted.values()),
+                  conditional=len(conditional), description_groups=len(clusters))
+    result = dict(picks=pools, omitted=dict(omitted), screening=screen, paused=paused,
+                  conditional=conditional, duplicate_refs=copies,
+                  second_look=price_screen.second_look(pages, review["held"]))
+    return review, result
+
+
 def summarize(pages, ledger, limit=2):
     stats = dc.report(pages)
-    review = part_queue.shortlist(pages, limit=limit)
+    review, result = allocate(pages, stats, limit)
     queries = []
     for q, refs in ledger.items():
         chunk = [pages[i] for i, _ in refs]
@@ -364,20 +407,41 @@ def summarize(pages, ledger, limit=2):
         queries.append(dict(query=q, hits=counts[0], pages=len(refs), seen=len(cards),
                             distinct_links=distinct, pending=chunk[0]["pending_spec"],
                             automatic_filters=filters[0], issues=issues))
-    pools = {}
-    for name, rows in review["picks"].items():
-        pools[name] = [dict(platform=r["platform"], hint=r["capacity_hint"], display_fen=r["display_fen"],
-                            observed=r["observed"], ref=r["refs"][0]) for r in rows]
     sources = {}
     for platform in (*PLATFORMS[1:], "dy"):
         subset = [r for r in stats["rows"] if r["platform"] == platform]
         sources[platform] = dict(distinct=len(subset), current=sum(not r["hold"] for r in subset),
-                                 selected=sum(x["platform"] == platform for v in pools.values() for x in v))
+                                 selected=sum(x["platform"] == platform for v in result["picks"].values() for x in v))
     return dict(kind="public_display_review", cutoff=review["cutoff"], cards=review["cards"],
                 distinct=review["distinct"], same_day_display=review["same_day_display"],
                 candidates=review["candidates"], verified_checkout=0, platforms=sources,
                 holds=stats["exclusions"], filters=review["exclusions_among_same_day"],
-                queries=queries, picks=pools, omitted=review["omitted_by_limit"])
+                queries=queries, publishable_prices=0, **result)
+
+
+def short_index(data):
+    """Bound first-pass reading to references. Don't turn display amounts into claims."""
+    def addr(row):
+        return "%d:%d" % tuple(row["ref"])
+
+    def review(rows):
+        # Keep every affected family visible, even when ALL its cards were paused.
+        grouped = {}
+        for item in rows:
+            family = item["group"][1]
+            grouped.setdefault(family, []).append(addr(item))
+        return grouped
+
+    stats = data["screening"]
+    return dict(kind="unverified_display_index", cutoff=data["cutoff"],
+                platforms={k:v["current"] for k,v in data["platforms"].items()},
+                issues=dict(Counter(k for row in data["queries"] for k in row["issues"])),
+                counts={k:stats[k] for k in ("same_day", "candidates", "selected", "pause",
+                                              "conditional", "limited", "repeated")},
+                picks={family:[addr(x) for x in cards] for family,cards in data["picks"].items()},
+                paused=review(data["paused"]), conditional=review(data["conditional"]),
+                second_look=[addr(x) for x in data["second_look"]],
+                verified_checkout=0, publishable_prices=0)
 
 
 def main(argv=None):
@@ -390,7 +454,9 @@ def main(argv=None):
     mode.add_argument("--live", type=Path, metavar="FRESH_DIRECTORY")
     mode.add_argument("--replay", type=Path, metavar="DIRECTORY")
     p.add_argument("--sha256", help="manifest pin from capture, required for replay")
-    p.add_argument("--brief", action="store_true", help="omit full query ledger and retain issue counts")
+    size = p.add_mutually_exclusive_group()
+    size.add_argument("--index", action="store_true", help="first pass: counts and card references only")
+    size.add_argument("--brief", action="store_true", help="omit full query ledger and retain issue counts")
     args = p.parse_args(argv)
     try:
         if args.replay:
@@ -408,6 +474,12 @@ def main(argv=None):
             planned = plan(args.group, args.platform)
             summary = dict(online=False, queries=planned, max_requests=1+len(planned)*args.depth,
                            robots=RULES, supported_platforms=PLATFORMS[1:])
+        if args.index:
+            need(args.live or args.replay, "--index requires --live or --replay")
+            if args.live:
+                summary["summary"] = short_index(summary["summary"])
+            else:
+                summary = short_index(summary)
         if args.brief and (args.live or args.replay):
             report = summary.get("summary", summary)
             queries = report.pop("queries")

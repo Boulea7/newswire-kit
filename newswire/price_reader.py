@@ -64,10 +64,20 @@ def build(pages, refs=(), previous=None, reason=None, skip=0):
     need(len(refs) <= LIMIT and len(set(refs)) == len(refs), "duplicate or too many references")
     need(type(skip) is int and 0 <= skip <= 10000 and (reason or not skip), "offset requires filter")
     need(not (refs and reason), "incompatible selections")
-    rows = dc.report(pages)["rows"]
-    queue = pq.shortlist(pages, limit=2)
+    stats = dc.report(pages)
+    rows = stats["rows"]
+    queue, review = pp.allocate(pages, stats)
     flags = {tuple(r["refs"][0]): set(r["reasons"]) for r in queue["held"]}
-    report = dict(kind="untrusted_public_display", cutoff=pages[0]["cutoff"], verified_checkout=0)
+    screened = {}
+    for key in ("paused", "conditional"):
+        for item in review[key]:
+            anchor = tuple(item["ref"])
+            screened[anchor] = key
+            flags[anchor] = set(item["signals"])
+    for item in review["second_look"]:
+        screened[tuple(item["ref"])] = "second_look"
+    report = dict(kind="untrusted_public_display", cutoff=pages[0]["cutoff"], verified_checkout=0,
+                  publishable_prices=0)
     prior = {}
     if previous is not None:
         first = min(instant(p["received"]) for p in pages)
@@ -94,6 +104,8 @@ def build(pages, refs=(), previous=None, reason=None, skip=0):
         index[band].append(anchor)
         index[row["platform"]].append(anchor)
         index["held" if reasons else "candidate"].append(anchor)
+        if anchor in screened:
+            index[screened[anchor]].append(anchor)
         if pq.identity(row) in prior:
             index["repeat_description"].append(anchor)
         for why in reasons:
@@ -101,13 +113,14 @@ def build(pages, refs=(), previous=None, reason=None, skip=0):
     if not refs:
         if reason:
             need(reason in index or reason in {"jd", "pdd", "tb", "dy", "today", "previous_day_22_24",
-                                              "candidate", "repeat_description", "held", "earlier"},
+                                              "candidate", "repeat_description", "held", "earlier",
+                                              "paused", "conditional", "second_look"},
                  "unknown filter")
             matches = index[reason]
             report.update(filter=reason, total=len(matches), offset=skip, refs=matches[skip:skip+LIMIT])
         else:
             report.update(distinct=len(rows), bands=dict(bands), filters={k:len(v) for k,v in sorted(index.items())
-                          if k not in bands}, first=[x["refs"][0] for seq in queue["picks"].values() for x in seq][:LIMIT])
+                          if k not in bands}, first=[x["ref"] for seq in review["picks"].values() for x in seq][:LIMIT])
         return report
     details = []
     for ref in refs:
@@ -119,6 +132,9 @@ def build(pages, refs=(), previous=None, reason=None, skip=0):
         observation = dict(ref=ref, platform=row["platform"], received=page["received"],
                            observed=individual["observed"], display_fen=individual["price_fen"],
                            source=page["url"], issues=reasons, literal_fields=fields(individual))
+        anchor = tuple(row["appearances"][0])
+        if anchor in screened:
+            observation["review"] = screened[anchor]
         if "price_type" in individual["hold"]:
             observation["other_price_fen"] = observation.pop("display_fen")
         if observation["literal_fields"] is None:

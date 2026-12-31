@@ -93,3 +93,35 @@ class Screen(unittest.TestCase):
         self.assertEqual(r["pause"], 0)
         self.assertNotIn("rows", r)
         self.assertEqual(r["other_review"], 2)
+
+    def test_routing_separates_conditional_prices_before_spread(self):
+        items = batch(card(1, 40000), card(2, 10000, shop="跨境直营"),
+                      card(3, 8000, title="百补 RTX 5070 12G 显卡"),
+                      card(4, 6000, title="RTX 5070 12G 雪狼黑狼显卡"),
+                      card(5, 140000, title="RTX 5070 12G 显卡+主板"))
+        result = price_screen.screen(items, "all")
+        self.assertEqual((result["pause"], result["groups"]), (0, 5))
+        for reason in price_screen.CONDITIONS:
+            self.assertEqual(result["signals"][reason], 1)
+
+    def test_alias_is_not_a_license_to_remove_other_separators(self):
+        items = batch(card(0, 41000, title="Intel/英特尔 265K 盒装CPU"),
+                      card(1, 41000, title="英特尔/Intel 265K 盒装/散片 CPU"),
+                      card(2, 41000, title="Intel/英特尔 265K 盒装CPU", held=True),
+                      card(3, 41000, title="Intel/AMD 265K 盒装CPU"),
+                      category="cpu", query="265K")
+        pool = part_queue.review_pool(items)
+        self.assertEqual(price_screen.second_look(items, pool["held"]),
+                         [dict(ref=[0, 0], reason="brand_alias")])
+        self.assertEqual(pool["candidates"], 0)
+
+    def test_manual_board_cues_do_not_clear_accessories_or_ambiguous_cards(self):
+        items = batch(*(card(i, 50000, title=t) for i, t in enumerate([
+            "华硕 RTX 5070 12G 三风扇", "微星 RTX 5070 12GB 游戏卡",
+            "微星 RTX 5070 12G 游戏卡挡板", "微星 RTX 5070 12G/16G 游戏卡",
+            "RTX 5070 12GB 三风扇", "微星 RTX 5070 12G 百补游戏卡",
+            "微星 RTX 5070 12G 三风扇散热器"])))
+        pool = part_queue.review_pool(items)
+        self.assertEqual(price_screen.second_look(items, pool["held"]),
+                         [dict(ref=[0, j], reason="board_cue") for j in [0, 1]])
+        self.assertEqual(pool["candidates"], 0)

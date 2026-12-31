@@ -117,6 +117,55 @@ class ReadPages(unittest.TestCase):
             with self.assertRaises(ValueError):
                 dc.extract(text.encode(), dc.BASE + "/deals?" + Q, AT, AT, CUTOFF)
 
+    def test_pause_expands_beyond_limit_and_does_not_hide_other_capacity(self):
+        cards = "".join(card(i, amount, f"示例{i} RTX 5070 12GB 显卡")
+                        for i, amount in enumerate((1200, 1100, 2400)))
+        cards += card(3, 1800, "示例 RTX 5070 16GB 显卡")
+        page = read(body(Q, cards, 4))[0]
+        out = pp.summarize([page], {Q: [(0, False)]}, limit=1)
+        self.assertEqual([r["ref"] for r in out["paused"]], [[0, 0], [0, 1], [0, 2]])
+        self.assertEqual(out["picks"]["RTX5070"][0]["ref"], [0, 3])
+        self.assertEqual(out["omitted"], {})
+        self.assertEqual(out["publishable_prices"], 0)
+        self.assertNotIn("display_fen", str(out["paused"]))
+
+    def test_accounting_and_description_clusters_before_limit(self):
+        cards = card(0) + card(1, 1550)
+        cards += card(2, 1520, "示例 RTX 5070 12GB OC 显卡")
+        cards += card(3, 1520, "示例 RTX 5070 12GB 白色显卡")
+        cards += card(4, 500, "百补 RTX 5070 12GB 显卡")
+        cards += card(5, 800, "索泰 RTX 5070 12GB 游戏卡")
+        cards += card(6, 88888, "占位 RTX 5070 16GB 显卡")
+        page = read(body(Q, cards, 7))[0]
+        page["cards"].append(dict(page["cards"][0], title="多选", link_fingerprint="extra",
+                                  hold=["multiple_options", "price_type"]))
+        out = pp.summarize([page], {Q: [(0, False)]})
+        self.assertEqual(out["duplicate_refs"], [[[0, 0], [0, 1]]])
+        self.assertEqual([r["ref"] for r in out["picks"]["RTX5070"]], [[0, 0], [0, 2]])
+        self.assertEqual(out["second_look"], [dict(ref=[0, 5], reason="board_cue")])
+        self.assertEqual(out["conditional"][0]["ref"], [0, 4])
+        self.assertEqual(out["paused"][0]["ref"], [0, 6])
+        keys = ("same_date", "page_held_on_date", "same_day", "filtered", "candidates",
+                "selected", "conditional", "pause", "limited", "repeated")
+        self.assertEqual([out["screening"][k] for k in keys], [8, 1, 7, 1, 6, 2, 1, 1, 1, 1])
+        self.assertEqual(out["verified_checkout"], 0)
+
+    def test_index_shows_paused_families_without_quoting_prices(self):
+        cards = card(0, 88888) + card(1, 700, "百补 RTX 5070 显卡 16GB")
+        cards += card(2, 900, "索泰 RTX 5070 16GB 游戏卡")
+        page = read(body(Q, cards, 3))[0]
+        report = pp.summarize([page], {Q: [(0, True)]})
+        out = pp.short_index(report)
+        self.assertEqual(out["paused"], {"RTX5070": ["0:0"]})
+        self.assertEqual(out["conditional"], {"RTX5070": ["0:1"]})
+        self.assertEqual(out["second_look"], ["0:2"])
+        self.assertEqual(out["issues"]["page_cap"], 1)
+        self.assertEqual(out["counts"]["selected"], 0)
+        self.assertEqual(out["platforms"]["dy"], 0)
+        self.assertFalse(out["picks"])
+        for word in ("88888", "display_fen", "索泰", "http"):
+            self.assertNotIn(word, str(out))
+
     def test_conflict_preserves_all_observations(self):
         group = [read(body(Q, card(1, amount), 1))[0] for amount in (1550, 1650)]
         r = dc.report(group)["rows"][0]

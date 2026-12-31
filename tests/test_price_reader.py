@@ -22,7 +22,7 @@ class Reader(unittest.TestCase):
         data = pages(*(record(i) for i in range(12)))
         out = reader.build(data)
         self.assertEqual(out["filters"]["candidate"], 12)
-        self.assertEqual(len(out["first"]), 2)
+        self.assertEqual(len(out["first"]), 1)  # All twelve stores share the same wording.
         self.assertEqual(out["verified_checkout"], 0)
         self.assertNotIn("Test ", str(out))
         first = reader.build(data, reason="tb")
@@ -30,6 +30,28 @@ class Reader(unittest.TestCase):
         self.assertEqual(first["total"], 12)
         self.assertEqual(first["refs"]+second["refs"], [(0, i) for i in range(12)])
         self.assertEqual(reader.build(data, reason="pdd")["total"], 0)
+
+    def test_initial_refs_and_drilldown_keep_risk_decisions(self):
+        bad = record(1, price=8888800)
+        offer = dict(record(2), title="百补 RTX 5070 12GB 显卡")
+        other = dict(record(3), title="示例 RTX 5070 显卡 16GB")
+        more = dict(record(4), title="索泰 RTX 5070 12GB 游戏卡")
+        data = pages(bad, offer, other, more)
+        self.assertEqual(reader.build(data)["first"], [[0, 2]])
+        for key, expected in (("paused", 0), ("conditional", 1), ("candidate", 2), ("second_look", 3)):
+            self.assertEqual(reader.build(data, reason=key)["refs"], [(0, expected)])
+        out = reader.build(data, [(0, 0), (0, 1), (0, 3)])
+        self.assertEqual([x["review"] for x in out["observations"]], ["paused", "conditional", "second_look"])
+        self.assertIn("repeated_digits", out["observations"][0]["issues"])
+        self.assertIn("promotion_terms", out["observations"][1]["issues"])
+        self.assertIn("no_type_cue", out["observations"][2]["issues"])
+        self.assertEqual(out["publishable_prices"], 0)
+
+    def test_every_occurrence_is_marked(self):
+        data = pages(record(1, price=8888800))
+        out = reader.build(data + data, [(1, 0)])
+        self.assertEqual(out["observations"][0]["review"], "paused")
+        self.assertEqual(reader.build(data + data, reason="paused")["refs"], [(0, 0)])
 
     def test_adjacent_hours_stay_held(self):
         rows = pages(record(1, "2026-12-29T22:00:00+08:00", hold=["different_day"]),
