@@ -59,19 +59,70 @@ def _update_replay(replay, rows, future, due, cursor, next_cursor, report):
         replay.setdefault(key, dict(at=at, cursor=cursor, attempts=0))
 
 
+def _source_key(src):
+    return fingerprint([src[k] for k in ("id", "url", "desk", "topic", "family", "kind", "origin")])
+
+
+def _holds(db, sources, legacy=None):
+    """Build a host guard from access receipts, including older checked-in registries."""
+    known = {_source_key(s): urlsplit(s["url"]).hostname for s in sources}
+    extended = False
+    held = {}
+    # Explicitly reviewed old source IDs may supplement the automatic mapping.
+    legacy = legacy or {}
+    # Preserve holds even if the same source ID was subsequently assigned to a different host.
+    rows = db.execute("""SELECT source, state FROM receipts WHERE channel='fetch' AND
+                         (state LIKE '%"blocked":%' OR state LIKE '%"resume":%')""")
+    for sid, raw in rows:
+        st = json.loads(raw)
+        if not st.get("blocked") and not st.get("resume"):
+            continue
+        if not st.get("blocked") and stamp(parse_time(st["resume"])) <= now():
+            continue
+        host = st.get("host")
+        if not host:
+            # Older records only identify the exact registry row by digest, never by alias.
+            if st.get("key") not in known and not extended:
+                extended = True
+                base = Path(__file__).resolve().parents[1] / "sources"
+                for path in sorted(base.glob("*.ndjson")):
+                    for item in registry([path]):
+                        known[_source_key(item)] = urlsplit(item["url"]).hostname
+            host = known.get(st.get("key")) or legacy.get(sid)
+        if not host:
+            raise ValueError(f"unresolved access hold for {sid}, review the original source registry")
+        hold = held.setdefault(host, {})
+        if st.get("blocked"):
+            hold["http"] = st["blocked"]
+        if st.get("resume"):
+            resume = stamp(parse_time(st["resume"]))
+            hold["resume"] = max(hold.get("resume", ""), resume)
+    return held
+
+
 def collect_one(db, source: dict, *, hosts: frozenset[str], timeout: float = 12.0) -> dict:
+    src = validate_source(source)
+    return _collect_one(db, src, hosts=hosts, timeout=timeout, held=_holds(db, [src]))
+
+
+def _collect_one(db, source: dict, *, hosts: frozenset[str], timeout: float, held: dict) -> dict:
     src = validate_source(source)
     sid = src["id"]
     if src["kind"] == "manual":
         return {"source":sid, "status":"manual"}
     _, state, _ = latest(db, sid)
-    key = fingerprint([src[k] for k in ("id","url","desk","topic","family","kind","origin")])
+    key = _source_key(src)
+    host = urlsplit(src["url"]).hostname
     if state.get("key") != key:
         state = dict(key=key)
     if state.get("blocked"):
         return dict(source=sid, status="attention", http=state["blocked"])
     if state.get("resume") and now() < state["resume"]:
         return dict(source=sid, status="deferred", resume=state["resume"])
+    hold = held.get(host, {})
+    if hold.get("http") or (hold.get("resume") and now() < hold["resume"]):
+        return dict(source=sid, status="host_paused", **hold)
+    state["host"] = host
     stream = src["kind"] == "sse"
     # Revisit early announcements independently of the forward SSE cursor.
     # A replay may return a different number of complete frames per read.
@@ -120,6 +171,9 @@ def collect_one(db, source: dict, *, hosts: frozenset[str], timeout: float = 12.
             future = {r["id"]: stamp(parse_time(r["published"])) for r in rows
                       if r["basis"] == "explicit" and parse_time(r["published"]) > parse_time(t)}
             report["future"] = len(future)
+            leads = dict.fromkeys(r["id"] for r in rows if r["basis"] != "explicit")
+            if leads:
+                report["clock_leads"] = list(leads)[:6]
             if not stream:
                 state["pending"] = min(future.values(), default=None)
             else:
@@ -152,11 +206,12 @@ def fingerprint_bytes(body):
     return hashlib.sha256(body).hexdigest()
 
 
-def collect(db, sources: list[dict], *, timeout: float = 12.0, interval: float = 2.0):
+def collect(db, sources: list[dict], *, timeout: float = 12.0, interval: float = 2.0, legacy=None):
     """Caller has explicitly approved the registries. Never learn targets from stories."""
     if not 1.0 <= interval <= 3600:
         raise ValueError("interval must be at least one second")
     hosts = frozenset(urlsplit(s["url"]).hostname for s in sources if s["kind"] != "manual")
+    held = _holds(db, sources, legacy)
     paused = set()
     last = {}
     for src in sources:
@@ -166,9 +221,10 @@ def collect(db, sources: list[dict], *, timeout: float = 12.0, interval: float =
             continue
         if host in last:
             time.sleep(max(0, interval - (time.monotonic()-last[host])))
-        result = collect_one(db, src, hosts=hosts, timeout=timeout)
+        result = _collect_one(db, src, hosts=hosts, timeout=timeout, held=held)
         if result["status"] != "manual":
             last[host] = time.monotonic()
-        if result.get("http") in (401,403,429) or result.get("retry_after") or result["status"] == "deferred":
+        if result["status"] != "host_paused" and (result.get("http") in (401, 403, 429)
+                or result.get("retry_after") or result["status"] == "deferred"):
             paused.add(host)
         yield result

@@ -2,6 +2,8 @@
 
 ## 日报入口
 
+**新一期**　先用[单次交接](docs/daybook.md)生成一份计划，核对来源和暂停后再采一轮。先看 `brief.md`，初筛只给模型短卡。需要正文时回读[原段和限定语](docs/paragraph-limits.md)，有更正查[版本](docs/edition-versions.md)。模型发布查[仓库变动](docs/release-watch.md)。硬件查[行情表和促销稿](docs/bulletin-capture.md)、[异常展示价](docs/price-screen.md)与[返利条件](docs/offer-terms.md)。
+
 在项目根目录用 Python 3.11+，先运行 `python3 -B -m unittest discover -s tests`。如果任务是跑一期日报，按下列顺序操作。
 
 1. 新环境先执行 `python3 -B -m newswire.rehearse --out run/demo-01`。换用空路径，从 [review.md 的复核方法](docs/rehearse.md)检查两篇模拟材料。

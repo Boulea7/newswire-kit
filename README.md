@@ -2,6 +2,8 @@
 
 Evidence-first collection, replay, and local retail observation tools for a daily news desk.
 
+**新一期**　先用[单次交接](docs/daybook.md)生成一份计划，核对来源和暂停后再采一轮。先看 `brief.md`，初筛只给模型短卡。需要正文时回读[原段和限定语](docs/paragraph-limits.md)，有更正查[版本](docs/edition-versions.md)。模型发布查[仓库变动](docs/release-watch.md)。硬件查[行情表和促销稿](docs/bulletin-capture.md)、[异常展示价](docs/price-screen.md)与[返利条件](docs/offer-terms.md)。
+
 **本机演练**　用 Python 3.11+ 在根目录执行 `python3 -B -m newswire.rehearse --out run/demo-01`，打开 `run/demo-01/review.md` 核对两篇模拟稿的限制。重复运行选新路径。[复核方法](docs/rehearse.md) · [一周筛查](docs/sweep.md) · [按编号选题](docs/desk-index.md) · [回读原稿](docs/reading-bridge.md)
 
 ## Quick start

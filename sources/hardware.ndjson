@@ -1,11 +1,11 @@
 {"id":"nvidia-press","desk":"hardware","topic":"gpu","origin":"primary","family":"nvidia","kind":"rss","url":"https://nvidianews.nvidia.com/cats/press_release.xml","note":"厂商新闻稿只证明公告内容"}
 {"id":"nvidia-drivers","desk":"hardware","topic":"drivers","origin":"primary","family":"nvidia","kind":"atom","url":"https://developer.nvidia.com/blog/feed/","note":"驱动与开发栈需另核适用卡型"}
-{"id":"amd-news","desk":"hardware","topic":"cpu","origin":"primary","family":"amd","kind":"rss","url":"https://www.amd.com/en/rss/newsroom.rss"}
+{"id":"amd-news","desk":"hardware","topic":"cpu","origin":"primary","family":"amd","kind":"manual","url":"https://www.amd.com/en/newsroom.html","note":"旧订阅已失效，自动核对用 amd-ir，产品新闻人工回读"}
 {"id":"intel-news","desk":"hardware","topic":"cpu","origin":"primary","family":"intel","kind":"rss","url":"https://newsroom.intel.com/feed/"}
 {"id":"computerbase","desk":"hardware","topic":"gpu","origin":"report","family":"computerbase","kind":"atom","url":"https://www.computerbase.de/rss/news.xml"}
 {"id":"videocardz","desk":"hardware","topic":"gpu","origin":"report","family":"videocardz","kind":"rss","url":"https://videocardz.com/feed","note":"区分传闻、实测和公告"}
 {"id":"pcgamer","desk":"hardware","topic":"gpu","origin":"report","family":"future","kind":"rss","url":"https://www.pcgamer.com/feeds/tag/hardware/"}
-{"id":"tomshardware","desk":"hardware","topic":"boards","origin":"report","family":"future","kind":"rss","url":"https://www.tomshardware.com/feeds/all"}
+{"id":"tomshardware","desk":"hardware","topic":"boards","origin":"report","family":"future","kind":"rss","url":"https://www.tomshardware.com/feeds.xml"}
 {"id":"storagereview","desk":"hardware","topic":"storage","origin":"report","family":"storagereview","kind":"rss","url":"https://www.storagereview.com/feed"}
 {"id":"trendforce","desk":"hardware","topic":"memory","origin":"report","family":"trendforce","kind":"rss","url":"https://www.trendforce.com/news/feed/","note":"核对现货或合约、晶圆或成品、报价周期"}
 {"id":"kitguru","desk":"hardware","topic":"boards","origin":"report","family":"kitguru","kind":"rss","url":"https://www.kitguru.net/feed/"}
