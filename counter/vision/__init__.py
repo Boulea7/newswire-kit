@@ -19,6 +19,14 @@ PNG = b"\x89PNG\r\n\x1a\n"
 MAX_IMAGE = 32 * 1024**2
 
 
+class ObservationError(ValueError):
+    """Only fixed labels and numeric diagnostics may reach stderr."""
+
+    def __init__(self, stage, **details):
+        super().__init__(stage)
+        self.details = dict(stage=stage, **details)
+
+
 def require(condition):
     if not condition:
         raise ValueError("invalid observation")
@@ -169,24 +177,66 @@ def observe(job, folder, reader):
             isinstance(job[k], list) and len(job[k]) == 2 for k in ("images", "times")))
         times = [instant(t) for t in job["times"]]
         gap(times)
-        data = [image(media_path(folder, name)) for name in job["images"]]
-        require(data[0] != data[1])
+        try:
+            data = [image(media_path(folder, name)) for name in job["images"]]
+        except (ValueError, OSError) as exc:
+            raise ObservationError("image_input") from exc
+        if data[0] == data[1]:
+            raise ObservationError("duplicate_images")
         location = {"images": [1, 2]}
     else:
         require(set(job) == {"platform", "video", "start", "pts_ms"})
         start = instant(job["start"])
-        data, positions = video(media_path(folder, job["video"]), job["pts_ms"])
+        try:
+            data, positions = video(media_path(folder, job["video"]), job["pts_ms"])
+        except subprocess.TimeoutExpired as exc:
+            raise ObservationError("ffmpeg_timeout") from exc
+        except subprocess.CalledProcessError as exc:
+            raise ObservationError("ffmpeg", code=exc.returncode) from exc
+        except (ValueError, OSError) as exc:
+            raise ObservationError("video_input_or_output") from exc
         times = [start + timedelta(microseconds=stamp) for _, stamp in positions]
         gap(times)
         location = {"frames": [n for n, _ in positions], "pts_us": [t for _, t in positions]}
-    first, second = map(reader, data)
-    require(first and second and first["width"] == second["width"]
-            and first["height"] == second["height"])
+    readings = []
+    for index, frame in enumerate(data, 1):
+        try:
+            readings.append(reader(frame))
+        except ObservationError as exc:
+            exc.details["sample"] = index
+            raise
+    first, second = readings
+    require(first and second)
+    if first["width"] != second["width"] or first["height"] != second["height"]:
+        raise ObservationError("dimension_mismatch")
     return witness(job["platform"], times, [first["texts"], second["texts"]]), location
 
 
 def recognize(proc, boxes, data):
     message = {"image": base64.b64encode(data).decode("ascii"), "regions": boxes}
-    proc.stdin.write(json.dumps(message).encode() + b"\n")
-    proc.stdin.flush()
-    return json.loads(proc.stdout.readline())
+    try:
+        proc.stdin.write(json.dumps(message).encode() + b"\n")
+        proc.stdin.flush()
+        line = proc.stdout.readline()
+    except OSError as exc:
+        raise ObservationError("swift_pipe") from exc
+    if not line:
+        raise ObservationError("swift_eof")
+    try:
+        result = json.loads(line, object_pairs_hook=unique)
+        require(isinstance(result, dict))
+        if "stage" in result:
+            require(result["stage"] in ("image_decode", "region", "vision_request",
+                                        "swift_decode", "swift_encode"))
+            require(result.get("region") in (*NAMES, None))
+            require(type(result.get("code", 0)) is int)
+            require(result.keys() <= {"stage", "region", "code"})
+        else:
+            require(type(result.get("width")) is int and type(result.get("height")) is int)
+            require(isinstance(result.get("texts"), dict) and all(
+                key in NAMES and isinstance(value, str) for key, value in result["texts"].items()))
+    except (ValueError, RecursionError) as exc:
+        raise ObservationError("swift_protocol") from exc
+    if "stage" in result:
+        raise ObservationError(**result)
+    return result

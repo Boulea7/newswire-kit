@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from . import local, observe, recognize, regions, unique
+from . import ObservationError, local, observe, recognize, regions, unique
 
 
 def report(**fields):
@@ -27,9 +27,10 @@ def main():
                 job = json.loads(line, object_pairs_hook=unique)
                 row, location = observe(job, args.jobs.parent,
                                         lambda data: recognize(proc, boxes, data))
-            except (ValueError, OSError, OverflowError, RecursionError, subprocess.SubprocessError):
+            except (ValueError, OSError, OverflowError, RecursionError, subprocess.SubprocessError) as exc:
                 failed = True
-                report(line=number, status="invalid_input_or_decode_failed")
+                details = exc.details if isinstance(exc, ObservationError) else {"stage": "job"}
+                report(line=number, status="invalid_input_or_decode_failed", **details)
                 if proc.poll() is not None:
                     break
                 continue
@@ -37,7 +38,7 @@ def main():
             status = "uncertain" if row["samples"][0]["top_fen"] is None else "candidate"
             report(line=number, evidence=row["evidence"], status=status, **location)
     if proc.returncode:
-        report(status="vision_unavailable")
+        report(status="vision_unavailable", code=proc.returncode)
         return 2
     return int(failed)
 
