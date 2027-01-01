@@ -56,6 +56,8 @@ The loopback feed server is documented in [`docs/serve.md`](docs/serve.md). It i
 
 [无手机采价](docs/public-prices.md)用一次公开检索生成候选和缺项，支持原页存档与离线重放。先查六组，检查日期、覆盖渠道和翻页缺口，再决定是否扩大范围。[按平台读活动稿](docs/promotion-sections.md)可以从已保存的文章中查历史原价。
 
+[同日刷新检查](docs/price-refresh.md)读取同一自然日的多份已封存检索，区分页面刷新、缺测、换链接、时间冲突和可比较的展示价变化。它只输出公开展示线索，不能证明 SKU、库存或下单实付。
+
 [比价页和厂商料号复核](docs/display-cards.md)把待确认规格、跨日标价和同店冲突分开记录。[检查显卡后缀和内存套条](docs/display-cards.md#内存套条和显卡后缀)时，先试合成示例，再按行号回看标价。盒装与散片可能共用处理器规格代码。厂商料号与电商 SKU 须分别核对。
 
 有前后两日成对的粉象公开快照时，按[展示报价跨日对照](docs/public-offers.md#跨日对照)核实每个规格的样本数、最低价和中位数变化。新增一行更低的报价不代表原店降价。
